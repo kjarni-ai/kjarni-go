@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
-
 )
+
 //go:embed lib/*
 var libFS embed.FS
 
@@ -25,18 +25,22 @@ func loadLibrary() (uintptr, error) {
 	return lib, libErr
 }
 
-func doLoadLibrary() (uintptr, error) {
-	var embeddedPath, fileName string
+// embeddedLibrary is the native library the module ships for goos/goarch: its
+// path inside libFS and its file name once written out.
+func embeddedLibrary(goos, goarch string) (embeddedPath, fileName string, err error) {
+	switch goos + "/" + goarch {
+	case "linux/amd64":
+		return "lib/linux_amd64/libkjarni_ffi.so", "libkjarni_ffi.so", nil
+	case "windows/amd64":
+		return "lib/windows_amd64/kjarni_ffi.dll", "kjarni_ffi.dll", nil
+	}
+	return "", "", fmt.Errorf("unsupported platform: %s/%s (the Go module ships linux/amd64 and windows/amd64)", goos, goarch)
+}
 
-	switch runtime.GOOS {
-	case "linux":
-		embeddedPath = "lib/linux_amd64/libkjarni_ffi.so"
-		fileName = "libkjarni_ffi.so"
-	case "windows":
-		embeddedPath = "lib/windows_amd64/kjarni_ffi.dll"
-		fileName = "kjarni_ffi.dll"
-	default:
-		return 0, fmt.Errorf("unsupported OS: %s", runtime.GOOS)
+func doLoadLibrary() (uintptr, error) {
+	embeddedPath, fileName, err := embeddedLibrary(runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return 0, err
 	}
 
 	data, err := libFS.ReadFile(embeddedPath)

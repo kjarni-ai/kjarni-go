@@ -3,6 +3,7 @@ package kjarni
 import (
 	"io/fs"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -11,13 +12,12 @@ import (
 // those directories by hand and once wrote hyphens where doLoadLibrary reads
 // underscores, which produced a module that compiled and failed at runtime.
 func TestEmbeddedLibrariesPresent(t *testing.T) {
-	// Every path doLoadLibrary can ask libFS for. Keep in sync with its switch.
-	paths := []string{
-		"lib/linux_amd64/libkjarni_ffi.so",
-		"lib/windows_amd64/kjarni_ffi.dll",
-	}
-
-	for _, p := range paths {
+	// Every path doLoadLibrary can ask libFS for.
+	for _, platform := range [][2]string{{"linux", "amd64"}, {"windows", "amd64"}} {
+		p, _, err := embeddedLibrary(platform[0], platform[1])
+		if err != nil {
+			t.Fatalf("%s/%s: %v", platform[0], platform[1], err)
+		}
 		data, err := libFS.ReadFile(p)
 		if err != nil {
 			t.Errorf("embedded library %s is missing: %v", p, err)
@@ -79,6 +79,18 @@ func TestLoadLibraryOnCurrentPlatform(t *testing.T) {
 	default:
 		if err == nil {
 			t.Fatalf("expected an unsupported-OS error on %s, got a handle", runtime.GOOS)
+		}
+	}
+}
+
+// A platform without a shipped library fails at load time with an error naming
+// it, not with the loader's error for a library built for another CPU.
+func TestUnsupportedPlatformsAreNamed(t *testing.T) {
+	for _, platform := range [][2]string{{"linux", "arm64"}, {"darwin", "arm64"}, {"windows", "arm64"}, {"freebsd", "amd64"}} {
+		_, _, err := embeddedLibrary(platform[0], platform[1])
+		want := "unsupported platform: " + platform[0] + "/" + platform[1]
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s/%s: got %v, want an error containing %q", platform[0], platform[1], err, want)
 		}
 	}
 }
