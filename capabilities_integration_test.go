@@ -3,6 +3,7 @@
 package kjarni
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -184,6 +185,32 @@ func TestIndexAndSearch(t *testing.T) {
 		t.Errorf("semantic top 1 = %v, %v; want the added tea document", semantic, err)
 	}
 
+	if _indexRemoveSym != 0 {
+		removed, err := RemoveFromIndex(index, []string{filepath.Join(docs, "bread.txt")})
+		if err != nil || removed < 1 {
+			t.Errorf("RemoveFromIndex = %d, %v", removed, err)
+		}
+		gone, err := s.Search(index, "sourdough", Keyword)
+		if err != nil {
+			t.Errorf("search after remove: %v", err)
+		}
+		for _, h := range gone {
+			if src, _ := h.Metadata["source"].(string); strings.HasSuffix(src, "bread.txt") {
+				t.Errorf("bread.txt still found after RemoveFromIndex: %v", h.Metadata)
+			}
+		}
+		if again, err := RemoveFromIndex(index, []string{filepath.Join(docs, "bread.txt")}); err != nil || again != 0 {
+			t.Errorf("removing it again = %d, %v; want 0, nil", again, err)
+		}
+		if _, err := RemoveFromIndex(filepath.Join(docs, "no-index"), []string{docs}); err == nil {
+			t.Error("RemoveFromIndex on a missing index succeeded")
+		}
+		write("bread.txt", "Sourdough bread is leavened with a starter of wild yeast.")
+		if _, err := idx.Add(index, []string{filepath.Join(docs, "bread.txt")}); err != nil {
+			t.Fatalf("re-adding bread.txt: %v", err)
+		}
+	}
+
 	keyword, err := s.Search(index, "sourdough", Keyword)
 	if err != nil || len(keyword) == 0 || !strings.Contains(strings.ToLower(keyword[0].Text), "sourdough") {
 		t.Errorf("keyword search = %v, %v", keyword, err)
@@ -236,6 +263,97 @@ func TestTranscriber(t *testing.T) {
 	}
 	if _, err := tr.TranscribeFile("/no/such/file.wav"); err == nil {
 		t.Error("a missing file was accepted")
+	}
+}
+
+// readWav reads a 16-bit mono WAV as floats in -1..1, and its rate.
+func readWav(t *testing.T, path string) ([]float32, int) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rate := 0
+	for pos := 12; pos+8 <= len(b); {
+		id := string(b[pos : pos+4])
+		size := int(binary.LittleEndian.Uint32(b[pos+4:]))
+		if id == "fmt " {
+			rate = int(binary.LittleEndian.Uint32(b[pos+12:]))
+		}
+		if id == "data" {
+			samples := make([]float32, size/2)
+			for i := range samples {
+				samples[i] = float32(int16(binary.LittleEndian.Uint16(b[pos+8+2*i:]))) / 32768
+			}
+			return samples, rate
+		}
+		pos += 8 + size
+	}
+	t.Fatal("no data chunk")
+	return nil, 0
+}
+
+func TestLiveTranscription(t *testing.T) {
+	skipHeavy(t)
+	wav := repoFixture(t, "crates/kjarni/tests/fixtures/speech.wav")
+	samples, rate := readWav(t, wav)
+
+	whisper, err := NewTranscriber("", WithLanguage("en"), WithQuiet(true))
+	if err != nil {
+		t.Fatalf("NewTranscriber: %v", err)
+	}
+	_, err = whisper.Live(16000)
+	wantCode(t, err, ErrInvalidConfig)
+	whisper.Close()
+
+	tr, err := NewTranscriber("kyutai-stt-1b-en-fr", WithQuiet(true))
+	if err != nil {
+		t.Fatalf("NewTranscriber: %v", err)
+	}
+	live, err := tr.Live(rate)
+	if err != nil {
+		t.Fatalf("Live: %v", err)
+	}
+	// The session keeps the model.
+	tr.Close()
+	defer live.Close()
+
+	var words []string
+	pushesWithWords := 0
+	block := rate / 50
+	for i := 0; i < len(samples); i += block {
+		got, err := live.Push(samples[i:min(i+block, len(samples))])
+		if err != nil {
+			t.Fatalf("Push: %v", err)
+		}
+		if len(got) > 0 {
+			pushesWithWords++
+		}
+		for _, w := range got {
+			words = append(words, w.Text)
+		}
+	}
+	rest, err := live.Finish()
+	if err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+	for _, w := range rest {
+		words = append(words, w.Text)
+	}
+	want := "And so, my fellow Americans, ask not what your country can do for you. Ask what you can do for your country."
+	if got := strings.Join(words, " "); got != want {
+		t.Errorf("transcript = %q, want %q", got, want)
+	}
+	if pushesWithWords <= 5 {
+		t.Errorf("only %d pushes gave words", pushesWithWords)
+	}
+	if _, err := live.Push(make([]float32, 10)); err == nil {
+		t.Error("a finished session accepted a push")
+	}
+	live.Close()
+	live.Close()
+	if _, err := live.Push(nil); err == nil {
+		t.Error("a closed session accepted a push")
 	}
 }
 

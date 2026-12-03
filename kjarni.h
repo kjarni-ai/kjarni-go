@@ -169,6 +169,11 @@ typedef struct KjarniImageIndex KjarniImageIndex;
 typedef struct KjarniIndexer KjarniIndexer;
 
 /**
+ * Opaque handle to a live transcription. Free with [`kjarni_live_free`].
+ */
+typedef struct KjarniLiveTranscription KjarniLiveTranscription;
+
+/**
  * Opaque handle to an entity recognizer.
  */
 typedef struct KjarniNer KjarniNer;
@@ -550,6 +555,26 @@ typedef struct KjarniProgress {
  * Generic callback function pointer type for progress
  */
 typedef void (*KjarniProgressCallbackFn)(struct KjarniProgress progress, void *user_data);
+
+/**
+ * A word heard. `text` is owned by the enclosing [`KjarniLiveWords`].
+ */
+typedef struct KjarniLiveWord {
+  /**
+   * When it was spoken, in seconds from the start of the session.
+   */
+  float start;
+  char *text;
+} KjarniLiveWord;
+
+/**
+ * The words a push or finish completed, possibly none. Free with
+ * [`kjarni_live_words_free`].
+ */
+typedef struct KjarniLiveWords {
+  struct KjarniLiveWord *words;
+  uintptr_t len;
+} KjarniLiveWords;
 
 /**
  * One entity found in a text.
@@ -1556,6 +1581,23 @@ enum KjarniErrorCode kjarni_index_info(const char *index_path, struct KjarniInde
 enum KjarniErrorCode kjarni_index_delete(const char *index_path);
 
 /**
+ * Remove every chunk that came from the given files or folders, which need
+ * not still exist, from an index. Needs no embedding model.
+ *
+ * # Safety
+ *
+ * - `index_path` must be null, or a valid pointer to a nul-terminated C string.
+ * - `paths` must point to `num_paths` readable pointers, each null or a valid
+ *   nul-terminated C string that stays valid for the call.
+ * - `chunks_removed` must be null, or a valid, writable pointer to a `usize`. On
+ *   `KJARNI_OK` it receives how many chunks were removed.
+ */
+enum KjarniErrorCode kjarni_index_remove(const char *index_path,
+                                         const char *const *paths,
+                                         uintptr_t num_paths,
+                                         uintptr_t *chunks_removed);
+
+/**
  * Get the embedding model name used by the indexer.
  *
  * # Safety
@@ -1588,6 +1630,77 @@ uintptr_t kjarni_indexer_dimension(const struct KjarniIndexer *indexer);
  *   been freed.
  */
 uintptr_t kjarni_indexer_chunk_size(const struct KjarniIndexer *indexer);
+
+/**
+ * Free the words from a push or finish, and every string in them.
+ *
+ * # Safety
+ *
+ * - `words` must be a value written by `kjarni_live_push` or
+ *   `kjarni_live_finish`, passed here exactly once.
+ */
+void kjarni_live_words_free(struct KjarniLiveWords words);
+
+/**
+ * Start a live transcription: mono samples at `sample_rate`, pushed as they
+ * are recorded. The model must be a streaming one (`kyutai-stt-1b-en-fr`);
+ * Whisper and Qwen3-ASR are `KJARNI_ERROR_CODE_INVALID_CONFIG`.
+ *
+ * The session keeps the model loaded, so the transcriber may be freed first.
+ * Each session is a stream of its own: sessions and other transcriptions on
+ * the same transcriber run side by side. On the GPU a Kyutai model has room
+ * for a set number of streams (one by default); starting a session when all
+ * are in use is an error.
+ *
+ * # Safety
+ *
+ * - `transcriber` must be a live handle.
+ * - `out` must be a valid, writable pointer. It receives a handle on success
+ *   and null on failure.
+ */
+enum KjarniErrorCode kjarni_transcriber_live(const struct KjarniTranscriber *transcriber,
+                                             uint32_t sample_rate,
+                                             struct KjarniLiveTranscription **out);
+
+/**
+ * Push mono samples in -1..1 at the session's sample rate, any number at a
+ * time, and get the words they complete.
+ *
+ * # Safety
+ *
+ * - `live` must be a live handle.
+ * - `samples` must point to `len` readable floats (it may be null when `len`
+ *   is 0).
+ * - `out` must be a valid, writable pointer. It is written on success and on
+ *   failure; free it with `kjarni_live_words_free` either way.
+ */
+enum KjarniErrorCode kjarni_live_push(struct KjarniLiveTranscription *live,
+                                      const float *samples,
+                                      uintptr_t len,
+                                      struct KjarniLiveWords *out);
+
+/**
+ * End the session and get the words still to come after the last of the
+ * audio. The handle stays valid until freed; pushing to it again is an error.
+ *
+ * # Safety
+ *
+ * - `live` must be a live handle.
+ * - `out` must be a valid, writable pointer. It is written on success and on
+ *   failure; free it with `kjarni_live_words_free` either way.
+ */
+enum KjarniErrorCode kjarni_live_finish(struct KjarniLiveTranscription *live,
+                                        struct KjarniLiveWords *out);
+
+/**
+ * Free a live transcription, finished or not.
+ *
+ * # Safety
+ *
+ * - `live` must be null, or a handle from `kjarni_transcriber_live` not
+ *   already freed.
+ */
+void kjarni_live_free(struct KjarniLiveTranscription *live);
 
 /**
  * Free the entities `kjarni_ner_recognize` returned.
@@ -1951,6 +2064,46 @@ struct KjarniTranscriberConfig kjarni_transcriber_config_default(void);
 void kjarni_transcription_free(struct KjarniTranscription transcription);
 
 /**
+ * Format a whole transcription as SubRip (`.srt`) subtitle text.
+ *
+ * Uses its segments, as `kjarni_transcription_to_srt` does. A transcription
+ * with no segments but some text becomes one cue from 0 to `duration_secs`
+ * (0 when the duration is negative or not finite); one with no text gives an
+ * empty string.
+ *
+ * # Safety
+ *
+ * - `transcription` must point to a valid `KjarniTranscription`, such as one
+ *   filled by `kjarni_transcriber_transcribe_file`. Its `segments` must point to
+ *   `len` readable segments (null when `len` is 0), and every non-null string
+ *   must be nul-terminated UTF-8.
+ * - `out` must be a valid, writable pointer. On success it receives a string
+ *   the caller frees with `kjarni_string_free`; on failure it is set to null.
+ */
+enum KjarniErrorCode kjarni_transcription_srt(const struct KjarniTranscription *transcription,
+                                              char **out);
+
+/**
+ * Format a whole transcription as WebVTT (`.vtt`) subtitle text.
+ *
+ * Uses its segments, as `kjarni_transcription_to_vtt` does. A transcription
+ * with no segments but some text becomes one cue from 0 to `duration_secs`
+ * (0 when the duration is negative or not finite); one with no text gives
+ * just the `WEBVTT` header.
+ *
+ * # Safety
+ *
+ * - `transcription` must point to a valid `KjarniTranscription`, such as one
+ *   filled by `kjarni_transcriber_transcribe_file`. Its `segments` must point to
+ *   `len` readable segments (null when `len` is 0), and every non-null string
+ *   must be nul-terminated UTF-8.
+ * - `out` must be a valid, writable pointer. On success it receives a string
+ *   the caller frees with `kjarni_string_free`; on failure it is set to null.
+ */
+enum KjarniErrorCode kjarni_transcription_vtt(const struct KjarniTranscription *transcription,
+                                              char **out);
+
+/**
  * Format transcription segments as SubRip (`.srt`) subtitle text.
  *
  * Long segments are wrapped on word boundaries at 42 characters per line and at
@@ -2010,7 +2163,7 @@ enum KjarniErrorCode kjarni_transcriber_new(const struct KjarniTranscriberConfig
 void kjarni_transcriber_free(struct KjarniTranscriber *transcriber);
 
 /**
- * Transcribe an audio file (wav, mp3, flac or ogg).
+ * Transcribe an audio file (wav, mp3, flac, ogg, m4a, mp4, m4b, mov or aac).
  *
  * # Safety
  *

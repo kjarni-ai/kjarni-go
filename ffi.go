@@ -155,9 +155,19 @@ var (
 	_transcriberTranscribeFileSym uintptr
 	_transcriberTranscribePCMSym  uintptr
 	_transcriptionFreeSym         uintptr
+	_transcriberLiveSym           uintptr
+	_livePushSym                  uintptr
+	_liveFinishSym                uintptr
+	_liveFreeSym                  uintptr
+	_liveWordsFreeSym             uintptr
 	// Subtitle helpers: optional so an un-rebuilt embedded binary still loads.
 	_transcriptionToSRTSym uintptr
 	_transcriptionToVTTSym uintptr
+	// Newer than the rest: a library without them still loads, and the
+	// functions that need them say what is missing.
+	_transcriptionSRTSym uintptr
+	_transcriptionVTTSym uintptr
+	_indexRemoveSym      uintptr
 
 	// Summarizer
 	_summarizerNewSym       uintptr
@@ -386,7 +396,17 @@ func initFFI() error {
 		return err
 	}
 	_transcriptionToSRTSym, _ = symbol(handle, "kjarni_transcription_to_srt")
+	// Live transcription is newer than the rest; a library without it still
+	// loads, and Live says what is missing.
+	_transcriberLiveSym, _ = symbol(handle, "kjarni_transcriber_live")
+	_livePushSym, _ = symbol(handle, "kjarni_live_push")
+	_liveFinishSym, _ = symbol(handle, "kjarni_live_finish")
+	_liveFreeSym, _ = symbol(handle, "kjarni_live_free")
+	_liveWordsFreeSym, _ = symbol(handle, "kjarni_live_words_free")
 	_transcriptionToVTTSym, _ = symbol(handle, "kjarni_transcription_to_vtt")
+	_transcriptionSRTSym, _ = symbol(handle, "kjarni_transcription_srt")
+	_transcriptionVTTSym, _ = symbol(handle, "kjarni_transcription_vtt")
+	_indexRemoveSym, _ = symbol(handle, "kjarni_index_remove")
 
 	// Summarizer
 	if _summarizerNewSym, err = symbol(handle, "kjarni_summarizer_new"); err != nil {

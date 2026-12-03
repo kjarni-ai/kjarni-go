@@ -196,6 +196,31 @@ func (idx *Indexer) create(indexPath string, inputs []string, force bool) (*Inde
 	}, nil
 }
 
+// RemoveFromIndex removes files from the index at indexPath without rebuilding
+// it: every chunk that came from the given files, or from any file under the
+// given folders, is dropped. The files need not still exist, and no model is
+// loaded. It returns how many chunks were removed.
+func RemoveFromIndex(indexPath string, paths []string) (int, error) {
+	if err := ensureInit(); err != nil {
+		return 0, err
+	}
+	if _indexRemoveSym == 0 {
+		return 0, errors.New("this Kjarni library cannot remove files from an index; update it")
+	}
+	pathPtr, keepPath := cString(indexPath)
+	defer keepPath()
+	pathsPtr, keepPaths := cStringArray(paths)
+	defer keepPaths()
+
+	var removed uintptr
+	r1, _, _ := purego.SyscallN(_indexRemoveSym, pathPtr, pathsPtr, uintptr(len(paths)),
+		uintptr(unsafe.Pointer(&removed)))
+	if code := int32(r1); code != 0 {
+		return 0, lastError(code)
+	}
+	return int(removed), nil
+}
+
 // Close releases the indexer resources. Safe to call multiple times.
 func (idx *Indexer) Close() error {
 	idx.mu.Lock()

@@ -126,8 +126,31 @@ func TestSubtitleVTTEscapesArrow(t *testing.T) {
 	}
 }
 
+func requireTranscriptSubtitleSymbols(t *testing.T) {
+	t.Helper()
+	if err := ensureInit(); err != nil {
+		t.Fatalf("ensureInit: %v", err)
+	}
+	if _transcriptionSRTSym == 0 || _transcriptionVTTSym == 0 {
+		t.Skip("embedded library lacks kjarni_transcription_srt/_vtt; stage freshly built kjarni_ffi to run")
+	}
+}
+
+func TestSubtitleTranscriptUsesSegments(t *testing.T) {
+	requireTranscriptSubtitleSymbols(t)
+	tr := &Transcript{
+		Text:         "Hello there. How are you",
+		DurationSecs: 9,
+		Segments:     []Segment{{Start: 0.5, End: 2, Text: "Hello there."}, {Start: 2, End: 4, Text: "How are you"}},
+	}
+	want := "1\n00:00:00,500 --> 00:00:02,000\nHello there.\n\n2\n00:00:02,000 --> 00:00:04,000\nHow are you\n\n"
+	if got, err := tr.ToSRT(); err != nil || got != want {
+		t.Errorf("ToSRT = (%q, %v), want (%q, nil)", got, err, want)
+	}
+}
+
 func TestSubtitleTranscriptFallback(t *testing.T) {
-	requireSubtitleSymbols(t)
+	requireTranscriptSubtitleSymbols(t)
 	tr := &Transcript{Text: "  Just full text. ", Language: "en", DurationSecs: 4.5}
 	if got, err := tr.ToSRT(); err != nil || got != "1\n00:00:00,000 --> 00:00:04,500\nJust full text.\n\n" {
 		t.Errorf("ToSRT = (%q, %v)", got, err)

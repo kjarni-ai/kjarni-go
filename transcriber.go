@@ -2,9 +2,7 @@ package kjarni
 
 import (
 	"errors"
-	"math"
 	"runtime"
-	"strings"
 	"sync"
 	"unsafe"
 
@@ -27,42 +25,68 @@ type Transcript struct {
 	Segments     []Segment
 }
 
-// ToSRT formats the transcript as SubRip (.srt) subtitle text.
+// ToSRT formats the transcript as SubRip (.srt) subtitle text. A transcript
+// with text but no segments becomes one cue from 0 to its duration.
 func (t *Transcript) ToSRT() (string, error) {
-	if t == nil {
-		return SegmentsToSRT(nil)
-	}
-	if len(t.Segments) == 0 {
-		if strings.TrimSpace(t.Text) == "" {
-			return SegmentsToSRT(nil)
-		}
-		end := float32(0)
-		d := float64(t.DurationSecs)
-		if !math.IsNaN(d) && !math.IsInf(d, 0) && t.DurationSecs > 0 {
-			end = t.DurationSecs
-		}
-		return SegmentsToSRT([]Segment{{Start: 0, End: end, Text: t.Text}})
-	}
-	return SegmentsToSRT(t.Segments)
+	return t.subtitles(_transcriptionSRTSym)
 }
 
-// ToVTT formats the transcript as WebVTT (.vtt) subtitle text.
+// ToVTT formats the transcript as WebVTT (.vtt) subtitle text. A transcript
+// with text but no segments becomes one cue from 0 to its duration.
 func (t *Transcript) ToVTT() (string, error) {
+	return t.subtitles(_transcriptionVTTSym)
+}
+
+func (t *Transcript) subtitles(sym uintptr) (string, error) {
+	if err := ensureInit(); err != nil {
+		return "", err
+	}
+	if sym == 0 {
+		return "", errors.New("this Kjarni library cannot format a whole transcript; update it")
+	}
 	if t == nil {
-		return SegmentsToVTT(nil)
+		t = &Transcript{}
 	}
-	if len(t.Segments) == 0 {
-		if strings.TrimSpace(t.Text) == "" {
-			return SegmentsToVTT(nil)
+
+	textPtr, keepText := cString(t.Text)
+	defer keepText()
+	languagePtr, keepLanguage := cString(t.Language)
+	defer keepLanguage()
+
+	var raw []ffiTranscriptionSegment
+	keeps := make([]func(), len(t.Segments))
+	if len(t.Segments) > 0 {
+		raw = make([]ffiTranscriptionSegment, len(t.Segments))
+		for i, seg := range t.Segments {
+			var p uintptr
+			p, keeps[i] = cString(seg.Text)
+			raw[i] = ffiTranscriptionSegment{Start: seg.Start, End: seg.End, Text: p}
 		}
-		end := float32(0)
-		d := float64(t.DurationSecs)
-		if !math.IsNaN(d) && !math.IsInf(d, 0) && t.DurationSecs > 0 {
-			end = t.DurationSecs
-		}
-		return SegmentsToVTT([]Segment{{Start: 0, End: end, Text: t.Text}})
 	}
-	return SegmentsToVTT(t.Segments)
+	defer func() {
+		for _, k := range keeps {
+			k()
+		}
+	}()
+
+	c := ffiTranscription{
+		Text:         textPtr,
+		Language:     languagePtr,
+		DurationSecs: t.DurationSecs,
+		Len:          uintptr(len(raw)),
+	}
+	if len(raw) > 0 {
+		c.Segments = uintptr(unsafe.Pointer(&raw[0]))
+	}
+
+	var out uintptr
+	r1, _, _ := purego.SyscallN(sym, uintptr(unsafe.Pointer(&c)), uintptr(unsafe.Pointer(&out)))
+	runtime.KeepAlive(raw)
+	runtime.KeepAlive(&c)
+	if code := int32(r1); code != 0 {
+		return "", lastError(code)
+	}
+	return takeString(out), nil
 }
 
 // SegmentsToSRT formats timed segments as SubRip (.srt) subtitle text.
@@ -182,7 +206,7 @@ func NewTranscriber(model string, opts ...Option) (*Transcriber, error) {
 	return &Transcriber{handle: handle}, nil
 }
 
-// TranscribeFile transcribes a wav, mp3, flac or ogg file.
+// TranscribeFile transcribes a wav, mp3, flac, ogg, m4a, mp4 or aac file.
 func (t *Transcriber) TranscribeFile(path string) (*Transcript, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
