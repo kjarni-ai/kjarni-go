@@ -16,8 +16,10 @@ type options struct {
 	includeHidden bool
 
 	// Transcriber
-	language  string
-	translate bool
+	language       string
+	translate      bool
+	wordTimestamps bool
+	speakers       bool
 
 	// Translator
 	from, to string
@@ -108,6 +110,24 @@ func WithLanguage(language string) Option {
 func WithTranslate(translate bool) Option {
 	return func(o *options) {
 		o.translate = translate
+	}
+}
+
+// WithWordTimestamps makes a Transcriber time each word: segments then have
+// Words.
+func WithWordTimestamps(enabled bool) Option {
+	return func(o *options) {
+		o.wordTimestamps = enabled
+	}
+}
+
+// WithSpeakers makes a Transcriber say who speaks: each segment and word gets
+// a Speaker, and a segment is split where its speaker changes. It loads
+// NVIDIA's Nemotron 3 Diarization with the model (a 400 MB download on first
+// use), and times words as WithWordTimestamps does.
+func WithSpeakers(enabled bool) Option {
+	return func(o *options) {
+		o.speakers = enabled
 	}
 }
 

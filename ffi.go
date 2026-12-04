@@ -168,6 +168,16 @@ var (
 	_transcriptionSRTSym uintptr
 	_transcriptionVTTSym uintptr
 	_indexRemoveSym      uintptr
+	// Progress and cancellation for a transcription.
+	_transcriberTranscribeFileWithSym uintptr
+	_transcriberTranscribePCMWithSym  uintptr
+	_cancelTokenNewSym                uintptr
+	_cancelTokenCancelSym             uintptr
+	_cancelTokenFreeSym               uintptr
+	// The model cache.
+	_modelIsDownloadedSym  uintptr
+	_modelDownloadBytesSym uintptr
+	_modelDownloadSym      uintptr
 
 	// Summarizer
 	_summarizerNewSym       uintptr
@@ -407,6 +417,14 @@ func initFFI() error {
 	_transcriptionSRTSym, _ = symbol(handle, "kjarni_transcription_srt")
 	_transcriptionVTTSym, _ = symbol(handle, "kjarni_transcription_vtt")
 	_indexRemoveSym, _ = symbol(handle, "kjarni_index_remove")
+	_transcriberTranscribeFileWithSym, _ = symbol(handle, "kjarni_transcriber_transcribe_file_with")
+	_transcriberTranscribePCMWithSym, _ = symbol(handle, "kjarni_transcriber_transcribe_pcm_with")
+	_cancelTokenNewSym, _ = symbol(handle, "kjarni_cancel_token_new")
+	_cancelTokenCancelSym, _ = symbol(handle, "kjarni_cancel_token_cancel")
+	_cancelTokenFreeSym, _ = symbol(handle, "kjarni_cancel_token_free")
+	_modelIsDownloadedSym, _ = symbol(handle, "kjarni_model_is_downloaded")
+	_modelDownloadBytesSym, _ = symbol(handle, "kjarni_model_download_bytes")
+	_modelDownloadSym, _ = symbol(handle, "kjarni_model_download")
 
 	// Summarizer
 	if _summarizerNewSym, err = symbol(handle, "kjarni_summarizer_new"); err != nil {

@@ -127,6 +127,32 @@ typedef enum KjarniSearchMode {
 } KjarniSearchMode;
 
 /**
+ * Where a transcription is, as its progress callback is told.
+ */
+typedef enum KjarniTranscriptionStage {
+  /**
+   * Reading and resampling the file.
+   */
+  KJARNI_TRANSCRIPTION_STAGE_LOADING_AUDIO = 0,
+  /**
+   * Encoding 30-second window `current` of `total`.
+   */
+  KJARNI_TRANSCRIPTION_STAGE_ENCODING = 1,
+  /**
+   * Decoding from window `current`, of `total`; most of the time goes here.
+   */
+  KJARNI_TRANSCRIPTION_STAGE_DECODING = 2,
+  /**
+   * Joining the windows' text.
+   */
+  KJARNI_TRANSCRIPTION_STAGE_STITCHING = 3,
+  /**
+   * Finding who speaks: chunk `current` of `total`.
+   */
+  KJARNI_TRANSCRIPTION_STAGE_DIARIZING = 4,
+} KjarniTranscriptionStage;
+
+/**
  * Cancellation token
  */
 typedef struct KjarniCancelToken KjarniCancelToken;
@@ -577,6 +603,19 @@ typedef struct KjarniLiveWords {
 } KjarniLiveWords;
 
 /**
+ * Receives how far a model download has got: the file arriving, its bytes on
+ * disk, its size (0 when not known), the bytes fetched by this call so far
+ * across all its files, and the caller's `user_data`. Called on the calling
+ * thread, about every megabyte and at the end of each file. `file` is valid
+ * only during the call.
+ */
+typedef void (*KjarniDownloadProgressFn)(const char *file,
+                                         uint64_t file_done,
+                                         uint64_t file_total,
+                                         uint64_t done,
+                                         void *user_data);
+
+/**
  * One entity found in a text.
  */
 typedef struct KjarniEntity {
@@ -728,7 +767,7 @@ typedef struct KjarniSummarizerConfig {
 typedef struct KjarniTranscriberConfig {
   enum KjarniDevice device;
   /**
-   * Model name, e.g. "whisper-small" (the default) or "whisper-large-v3".
+   * Model name, e.g. "whisper-small" (the default), "whisper-large-v3-turbo" or "whisper-large-v3".
    */
   const char *model_name;
   /**
@@ -749,6 +788,17 @@ typedef struct KjarniTranscriberConfig {
    * `model_name`. Null uses the registry.
    */
   const char *model_path;
+  /**
+   * Non-zero times each word: a transcript then has `words`.
+   */
+  int32_t word_timestamps;
+  /**
+   * Non-zero says who speaks: each segment and word gets a speaker, and a
+   * segment is split where its speaker changes. Loads NVIDIA's Nemotron 3
+   * Diarization with the model (a 400 MB download on first use), and times
+   * words as `word_timestamps` does.
+   */
+  int32_t speakers;
 } KjarniTranscriberConfig;
 
 /**
@@ -765,7 +815,41 @@ typedef struct KjarniTranscriptionSegment {
    */
   float end;
   char *text;
+  /**
+   * Who speaks, numbered from 0 in the order they are first heard, with
+   * `speakers` on; otherwise -1.
+   */
+  int32_t speaker;
 } KjarniTranscriptionSegment;
+
+/**
+ * One timed word of a transcript. `text` is owned by the enclosing
+ * [`KjarniTranscription`].
+ */
+typedef struct KjarniTranscriptionWord {
+  /**
+   * Start, in seconds from the beginning of the audio.
+   */
+  float start;
+  /**
+   * End, in seconds from the beginning of the audio.
+   */
+  float end;
+  /**
+   * The word with its leading space and attached punctuation, as in the
+   * segment's text.
+   */
+  char *text;
+  /**
+   * Who says it, as in [`KjarniTranscriptionSegment::speaker`]; -1 without
+   * `speakers`.
+   */
+  int32_t speaker;
+  /**
+   * The index in `segments` of the segment the word is in.
+   */
+  uintptr_t segment;
+} KjarniTranscriptionWord;
 
 /**
  * A transcript. Free with [`kjarni_transcription_free`].
@@ -783,7 +867,23 @@ typedef struct KjarniTranscription {
   float duration_secs;
   struct KjarniTranscriptionSegment *segments;
   uintptr_t len;
+  /**
+   * Every segment's words, in order, with `word_timestamps` or `speakers`;
+   * otherwise null. Null too where the model did not time its words.
+   */
+  struct KjarniTranscriptionWord *words;
+  uintptr_t words_len;
 } KjarniTranscription;
+
+/**
+ * Receives how far a transcription has got: its `stage`, a
+ * `KjarniTranscriptionStage`; the items of that stage done, counted from 0;
+ * the items in it, 0 when not known; and the caller's `user_data`.
+ */
+typedef void (*KjarniTranscriptionProgressFn)(enum KjarniTranscriptionStage stage,
+                                              uintptr_t current,
+                                              uintptr_t total,
+                                              void *user_data);
 
 /**
  * Configuration for a Translator.
@@ -1703,6 +1803,46 @@ enum KjarniErrorCode kjarni_live_finish(struct KjarniLiveTranscription *live,
 void kjarni_live_free(struct KjarniLiveTranscription *live);
 
 /**
+ * Whether the model `name`, such as "whisper-small", is in the model cache.
+ *
+ * # Safety
+ *
+ * - `name` must be a nul-terminated string.
+ * - `out` must be a valid, writable pointer; it receives 1 or 0.
+ */
+enum KjarniErrorCode kjarni_model_is_downloaded(const char *name, int32_t *out);
+
+/**
+ * About how many bytes downloading the model `name` fetches, from the
+ * registry: a total for a progress bar.
+ *
+ * # Safety
+ *
+ * - `name` must be a nul-terminated string.
+ * - `out` must be a valid, writable pointer.
+ */
+enum KjarniErrorCode kjarni_model_download_bytes(const char *name, uint64_t *out);
+
+/**
+ * Downloads the model `name` into the model cache, unless it is there,
+ * resuming any download that was interrupted or cancelled. Returns
+ * `KJARNI_ERROR_CANCELLED` once `cancel_token` is cancelled, from any
+ * thread; what arrived stays for the next call to resume from.
+ *
+ * # Safety
+ *
+ * - `name` must be a nul-terminated string.
+ * - `progress`, if not null, must be safe to call with `user_data` for the
+ *   length of the call.
+ * - `cancel_token` must be null, or a live handle from
+ *   `kjarni_cancel_token_new` that is not freed during the call.
+ */
+enum KjarniErrorCode kjarni_model_download(const char *name,
+                                           KjarniDownloadProgressFn progress,
+                                           void *user_data,
+                                           const struct KjarniCancelToken *cancel_token);
+
+/**
  * Free the entities `kjarni_ner_recognize` returned.
  *
  * # Safety
@@ -2106,6 +2246,9 @@ enum KjarniErrorCode kjarni_transcription_vtt(const struct KjarniTranscription *
 /**
  * Format transcription segments as SubRip (`.srt`) subtitle text.
  *
+ * A segment whose `speaker` is 0 or more has its cues labelled `Speaker 1: `,
+ * numbered from 1.
+ *
  * Long segments are wrapped on word boundaries at 42 characters per line and at
  * most 2 lines per cue, with timestamps distributed proportionally.
  *
@@ -2123,6 +2266,9 @@ enum KjarniErrorCode kjarni_transcription_to_srt(const struct KjarniTranscriptio
 
 /**
  * Format transcription segments as WebVTT (`.vtt`) subtitle text.
+ *
+ * A segment whose `speaker` is 0 or more has its cues labelled `<v Speaker 1>`,
+ * numbered from 1.
  *
  * Always begins with the `WEBVTT` header. Long segments are wrapped on word
  * boundaries at 42 characters per line and at most 2 lines per cue, with
@@ -2176,6 +2322,30 @@ enum KjarniErrorCode kjarni_transcriber_transcribe_file(const struct KjarniTrans
                                                         struct KjarniTranscription *out);
 
 /**
+ * [`kjarni_transcriber_transcribe_file`], reporting progress to `progress`
+ * and stopped by `cancel_token`.
+ *
+ * `progress` is called on the calling thread, with `user_data`, as the work
+ * advances; it may be null. Once `cancel_token` is cancelled, from any
+ * thread, the call returns `KJARNI_ERROR_CANCELLED`: within a token while
+ * Whisper decodes, and at the next chunk otherwise. It may be null.
+ *
+ * # Safety
+ *
+ * - As for `kjarni_transcriber_transcribe_file`.
+ * - `progress`, if not null, must be safe to call with `user_data` for the
+ *   length of the call.
+ * - `cancel_token` must be null, or a live handle from
+ *   `kjarni_cancel_token_new` that is not freed during the call.
+ */
+enum KjarniErrorCode kjarni_transcriber_transcribe_file_with(const struct KjarniTranscriber *transcriber,
+                                                             const char *path,
+                                                             KjarniTranscriptionProgressFn progress,
+                                                             void *user_data,
+                                                             const struct KjarniCancelToken *cancel_token,
+                                                             struct KjarniTranscription *out);
+
+/**
  * Transcribe raw mono PCM samples in -1..1 at any sample rate; they are
  * resampled to 16 kHz.
  *
@@ -2191,6 +2361,25 @@ enum KjarniErrorCode kjarni_transcriber_transcribe_pcm(const struct KjarniTransc
                                                        uintptr_t len,
                                                        uint32_t sample_rate,
                                                        struct KjarniTranscription *out);
+
+/**
+ * [`kjarni_transcriber_transcribe_pcm`], reporting progress and stopped as
+ * [`kjarni_transcriber_transcribe_file_with`] is.
+ *
+ * # Safety
+ *
+ * - As for `kjarni_transcriber_transcribe_pcm`.
+ * - `progress`, `user_data` and `cancel_token` as for
+ *   `kjarni_transcriber_transcribe_file_with`.
+ */
+enum KjarniErrorCode kjarni_transcriber_transcribe_pcm_with(const struct KjarniTranscriber *transcriber,
+                                                            const float *samples,
+                                                            uintptr_t len,
+                                                            uint32_t sample_rate,
+                                                            KjarniTranscriptionProgressFn progress,
+                                                            void *user_data,
+                                                            const struct KjarniCancelToken *cancel_token,
+                                                            struct KjarniTranscription *out);
 
 /**
  * Get default translator configuration.

@@ -3,6 +3,7 @@ package kjarni
 import (
 	"math"
 	"testing"
+	"unsafe"
 )
 
 func requireSubtitleSymbols(t *testing.T) {
@@ -146,6 +147,37 @@ func TestSubtitleTranscriptUsesSegments(t *testing.T) {
 	want := "1\n00:00:00,500 --> 00:00:02,000\nHello there.\n\n2\n00:00:02,000 --> 00:00:04,000\nHow are you\n\n"
 	if got, err := tr.ToSRT(); err != nil || got != want {
 		t.Errorf("ToSRT = (%q, %v), want (%q, nil)", got, err, want)
+	}
+}
+
+func TestSubtitlesNameTheSpeaker(t *testing.T) {
+	requireTranscriptSubtitleSymbols(t)
+	second := 1
+	segs := []Segment{{Start: 0, End: 1.5, Text: " Ask not.", Speaker: &second}, {Start: 1.5, End: 2, Text: " Hm."}}
+	want := "1\n00:00:00,000 --> 00:00:01,500\nSpeaker 2: Ask not.\n\n2\n00:00:01,500 --> 00:00:02,000\nHm.\n\n"
+	if got, err := SegmentsToSRT(segs); err != nil || got != want {
+		t.Errorf("SegmentsToSRT = (%q, %v), want (%q, nil)", got, err, want)
+	}
+	tr := &Transcript{DurationSecs: 2, Segments: segs}
+	want = "WEBVTT\n\n00:00:00.000 --> 00:00:01.500\n<v Speaker 2>Ask not.\n\n00:00:01.500 --> 00:00:02.000\nHm.\n\n"
+	if got, err := tr.ToVTT(); err != nil || got != want {
+		t.Errorf("ToVTT = (%q, %v), want (%q, nil)", got, err, want)
+	}
+}
+
+func TestNativeStructSizes(t *testing.T) {
+	// The sizes of the C API's structs on a 64-bit build.
+	if s := unsafe.Sizeof(ffiTranscriptionSegment{}); s != 24 {
+		t.Errorf("segment is %d bytes, not 24", s)
+	}
+	if s := unsafe.Sizeof(ffiTranscriptionWord{}); s != 32 {
+		t.Errorf("word is %d bytes, not 32", s)
+	}
+	if s := unsafe.Sizeof(ffiTranscription{}); s != 56 {
+		t.Errorf("transcription is %d bytes, not 56", s)
+	}
+	if s := unsafe.Sizeof(ffiTranscriberConfig{}); s != 48 {
+		t.Errorf("config is %d bytes, not 48", s)
 	}
 }
 

@@ -14,6 +14,23 @@ type Segment struct {
 	Start float32
 	End   float32
 	Text  string
+	// Speaker says who said it, numbered from 0 in the order speakers are
+	// first heard, with WithSpeakers; otherwise nil. Subtitles label a
+	// segment with a speaker as "Speaker 1", numbered from 1.
+	Speaker *int
+	// Words are its words, with WithWordTimestamps or WithSpeakers.
+	Words []Word
+}
+
+// Word is a word of a transcript and when it was spoken, in seconds from the
+// start.
+type Word struct {
+	// Text is the word with its leading space and attached punctuation.
+	Text  string
+	Start float32
+	End   float32
+	// Speaker says who said it, as in Segment.Speaker.
+	Speaker *int
 }
 
 // Transcript is the result of transcribing audio.
@@ -60,7 +77,7 @@ func (t *Transcript) subtitles(sym uintptr) (string, error) {
 		for i, seg := range t.Segments {
 			var p uintptr
 			p, keeps[i] = cString(seg.Text)
-			raw[i] = ffiTranscriptionSegment{Start: seg.Start, End: seg.End, Text: p}
+			raw[i] = ffiTranscriptionSegment{Start: seg.Start, End: seg.End, Text: p, Speaker: speakerCode(seg.Speaker)}
 		}
 	}
 	defer func() {
@@ -122,9 +139,10 @@ func formatSubtitles(segments []Segment, sym uintptr) (string, error) {
 			var textPtr uintptr
 			textPtr, keeps[i] = cString(seg.Text)
 			raw[i] = ffiTranscriptionSegment{
-				Start: seg.Start,
-				End:   seg.End,
-				Text:  textPtr,
+				Start:   seg.Start,
+				End:     seg.End,
+				Text:    textPtr,
+				Speaker: speakerCode(seg.Speaker),
 			}
 		}
 		data = uintptr(unsafe.Pointer(&raw[0]))
@@ -151,12 +169,26 @@ type ffiTranscriberConfig struct {
 	Translate int32
 	Quiet     int32
 	ModelPath uintptr
+	// Word times and speakers.
+	WordTimestamps int32
+	Speakers       int32
 }
 
 type ffiTranscriptionSegment struct {
-	Start float32
-	End   float32
-	Text  uintptr
+	Start   float32
+	End     float32
+	Text    uintptr
+	Speaker int32
+	_       int32 // padding
+}
+
+type ffiTranscriptionWord struct {
+	Start   float32
+	End     float32
+	Text    uintptr
+	Speaker int32
+	_       int32 // padding
+	Segment uintptr
 }
 
 type ffiTranscription struct {
@@ -166,6 +198,25 @@ type ffiTranscription struct {
 	_            int32 // padding
 	Segments     uintptr
 	Len          uintptr
+	Words        uintptr
+	WordsLen     uintptr
+}
+
+// speakerCode is a speaker as the C API takes it: -1 for none.
+func speakerCode(speaker *int) int32 {
+	if speaker == nil || *speaker < 0 {
+		return -1
+	}
+	return int32(*speaker)
+}
+
+// speakerOf is a speaker from the C API, where -1 is none.
+func speakerOf(code int32) *int {
+	if code < 0 {
+		return nil
+	}
+	s := int(code)
+	return &s
 }
 
 // Transcriber turns speech into text with Whisper.
@@ -197,6 +248,9 @@ func NewTranscriber(model string, opts ...Option) (*Transcriber, error) {
 		Translate: boolToInt(o.translate),
 		Quiet:     boolToInt(o.quiet),
 		ModelPath: modelPath,
+
+		WordTimestamps: boolToInt(o.wordTimestamps),
+		Speakers:       boolToInt(o.speakers),
 	}
 	var handle uintptr
 	r1, _, _ := purego.SyscallN(_transcriberNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
@@ -274,7 +328,16 @@ func takeTranscription(raw ffiTranscription) *Transcript {
 	if raw.Len > 0 {
 		segs := unsafe.Slice((*ffiTranscriptionSegment)(unsafe.Pointer(raw.Segments)), raw.Len)
 		for i, s := range segs {
-			out.Segments[i] = Segment{Start: s.Start, End: s.End, Text: goString(s.Text)}
+			out.Segments[i] = Segment{Start: s.Start, End: s.End, Text: goString(s.Text), Speaker: speakerOf(s.Speaker)}
+		}
+	}
+	if raw.WordsLen > 0 {
+		words := unsafe.Slice((*ffiTranscriptionWord)(unsafe.Pointer(raw.Words)), raw.WordsLen)
+		for _, w := range words {
+			if w.Segment < raw.Len {
+				seg := &out.Segments[w.Segment]
+				seg.Words = append(seg.Words, Word{Text: goString(w.Text), Start: w.Start, End: w.End, Speaker: speakerOf(w.Speaker)})
+			}
 		}
 	}
 	return out
