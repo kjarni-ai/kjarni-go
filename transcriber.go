@@ -31,6 +31,9 @@ type Word struct {
 	End   float32
 	// Speaker says who said it, as in Segment.Speaker.
 	Speaker *int
+	// Probability is how sure the model was of the word, 0 to 1: Whisper's
+	// mean probability of its tokens. Nil for models that give none (Kyutai).
+	Probability *float32
 }
 
 // Transcript is the result of transcribing audio.
@@ -172,6 +175,9 @@ type ffiTranscriberConfig struct {
 	// Word times and speakers.
 	WordTimestamps int32
 	Speakers       int32
+	Prompt         uintptr
+	MaxSpeakers    int32
+	_              int32 // padding
 }
 
 type ffiTranscriptionSegment struct {
@@ -183,12 +189,12 @@ type ffiTranscriptionSegment struct {
 }
 
 type ffiTranscriptionWord struct {
-	Start   float32
-	End     float32
-	Text    uintptr
-	Speaker int32
-	_       int32 // padding
-	Segment uintptr
+	Start       float32
+	End         float32
+	Text        uintptr
+	Speaker     int32
+	Probability float32
+	Segment     uintptr
 }
 
 type ffiTranscription struct {
@@ -219,6 +225,14 @@ func speakerOf(code int32) *int {
 	return &s
 }
 
+// probabilityOf is a word's probability from the C API, where -1 is none.
+func probabilityOf(p float32) *float32 {
+	if p < 0 {
+		return nil
+	}
+	return &p
+}
+
 // Transcriber turns speech into text with Whisper.
 type Transcriber struct {
 	handle uintptr
@@ -240,6 +254,8 @@ func NewTranscriber(model string, opts ...Option) (*Transcriber, error) {
 	defer keepLanguage()
 	modelPath, keepModelPath := cStringOrNull(o.modelPath)
 	defer keepModelPath()
+	prompt, keepPrompt := cStringOrNull(o.prompt)
+	defer keepPrompt()
 
 	config := ffiTranscriberConfig{
 		Device:    deviceCode(o.device),
@@ -251,6 +267,8 @@ func NewTranscriber(model string, opts ...Option) (*Transcriber, error) {
 
 		WordTimestamps: boolToInt(o.wordTimestamps),
 		Speakers:       boolToInt(o.speakers),
+		Prompt:         prompt,
+		MaxSpeakers:    int32(o.maxSpeakers),
 	}
 	var handle uintptr
 	r1, _, _ := purego.SyscallN(_transcriberNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
@@ -336,7 +354,7 @@ func takeTranscription(raw ffiTranscription) *Transcript {
 		for _, w := range words {
 			if w.Segment < raw.Len {
 				seg := &out.Segments[w.Segment]
-				seg.Words = append(seg.Words, Word{Text: goString(w.Text), Start: w.Start, End: w.End, Speaker: speakerOf(w.Speaker)})
+				seg.Words = append(seg.Words, Word{Text: goString(w.Text), Start: w.Start, End: w.End, Speaker: speakerOf(w.Speaker), Probability: probabilityOf(w.Probability)})
 			}
 		}
 	}

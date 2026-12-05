@@ -20,6 +20,12 @@ type options struct {
 	translate      bool
 	wordTimestamps bool
 	speakers       bool
+	maxSpeakers    int
+	prompt         string
+
+	// Classifier
+	labels     []string
+	multiLabel bool
 
 	// Translator
 	from, to string
@@ -131,6 +137,26 @@ func WithSpeakers(enabled bool) Option {
 	}
 }
 
+// WithMaxSpeakers makes a Transcriber with WithSpeakers name at most n
+// speakers, for a recording known to have that few: the voices heard longest
+// are kept, and the words of the others go to whoever is heard nearest them.
+func WithMaxSpeakers(n int) Option {
+	return func(o *options) {
+		o.maxSpeakers = n
+	}
+}
+
+// WithPrompt gives a Transcriber text to expect, such as the names, places
+// and terms in the recording, spelled as they should be written. Whisper reads
+// it as if it were said just before each 30-second window; a sentence in the
+// style of the transcript works better than a bare list. Qwen3-ASR reads it as
+// its context. Kyutai takes no prompt.
+func WithPrompt(text string) Option {
+	return func(o *options) {
+		o.prompt = text
+	}
+}
+
 // WithLanguages sets a Translator's default source and target languages.
 func WithLanguages(from, to string) Option {
 	return func(o *options) {
@@ -169,4 +195,20 @@ func boolToInt(b bool) int32 {
 		return 1
 	}
 	return 0
+}
+// WithLabels names a Classifier's labels, in the order of the model's output.
+// With a zero-shot model such as "minilm-zeroshot", they are the labels to
+// choose from instead, any number of them.
+func WithLabels(labels ...string) Option {
+	return func(o *options) {
+		o.labels = labels
+	}
+}
+
+// WithMultiLabel makes a Classifier score each label on its own (sigmoid)
+// instead of all together (softmax).
+func WithMultiLabel(on bool) Option {
+	return func(o *options) {
+		o.multiLabel = on
+	}
 }

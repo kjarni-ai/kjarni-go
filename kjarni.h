@@ -799,6 +799,19 @@ typedef struct KjarniTranscriberConfig {
    * words as `word_timestamps` does.
    */
   int32_t speakers;
+  /**
+   * Text the model should expect, such as the names and terms in the
+   * recording spelled as they should be written. Whisper reads it as if it
+   * were said before each 30-second window; Qwen3-ASR as its context.
+   * Null for none. Kyutai takes no prompt.
+   */
+  const char *prompt;
+  /**
+   * With `speakers`, at most this many speakers: the voices heard longest
+   * are kept, and the words of others go to whoever is heard nearest them.
+   * 0 for no limit.
+   */
+  int32_t max_speakers;
 } KjarniTranscriberConfig;
 
 /**
@@ -845,6 +858,11 @@ typedef struct KjarniTranscriptionWord {
    * `speakers`.
    */
   int32_t speaker;
+  /**
+   * How sure the model was of the word, 0 to 1; -1 where the model gives
+   * none (Kyutai).
+   */
+  float probability;
   /**
    * The index in `segments` of the segment the word is in.
    */

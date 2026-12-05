@@ -82,6 +82,13 @@ func NewClassifier(model string, opts ...Option) (*Classifier, error) {
 	config.ModelPath = modelPath
 	config.ModelName = modelStr
 	config.Quiet = boolToInt(o.quiet)
+	config.MultiLabel = boolToInt(o.multiLabel)
+	if len(o.labels) > 0 {
+		labels, keepLabels := cStringArray(o.labels)
+		defer keepLabels()
+		config.Labels = labels
+		config.NumLabels = uintptr(len(o.labels))
+	}
 
 	var handle uintptr
 	r1, _, _ := purego.SyscallN(

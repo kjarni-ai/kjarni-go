@@ -270,6 +270,44 @@ func TestTranscriberSpeakers(t *testing.T) {
 	}
 }
 
+func TestTranscriberMaxSpeakersAndPrompt(t *testing.T) {
+	skipHeavy(t)
+	speakers := repoFixture(t, "crates/kjarni/tests/fixtures/two_speakers.flac")
+	tr, err := NewTranscriber("", WithLanguage("en"), WithQuiet(true), WithSpeakers(true), WithMaxSpeakers(1))
+	if err != nil {
+		t.Fatalf("NewTranscriber: %v", err)
+	}
+	defer tr.Close()
+	got, err := tr.TranscribeFile(speakers)
+	if err != nil {
+		t.Fatalf("TranscribeFile: %v", err)
+	}
+	for _, s := range got.Segments {
+		for _, w := range s.Words {
+			if w.Speaker == nil || *w.Speaker != 0 {
+				t.Errorf("word %q is not speaker 0's", w.Text)
+			}
+			if w.Probability == nil || *w.Probability < 0 || *w.Probability > 1 {
+				t.Errorf("word %q has probability %v", w.Text, w.Probability)
+			}
+		}
+	}
+
+	gettysburg := repoFixture(t, "crates/kjarni/tests/fixtures/gettysburg_40s.mp3")
+	prompted, err := NewTranscriber("", WithLanguage("en"), WithQuiet(true), WithPrompt("Read by Jon for LibreVox."))
+	if err != nil {
+		t.Fatalf("NewTranscriber: %v", err)
+	}
+	defer prompted.Close()
+	text, err := prompted.TranscribeFile(gettysburg)
+	if err != nil {
+		t.Fatalf("TranscribeFile: %v", err)
+	}
+	if !strings.Contains(text.Text, "This is a LibreVox recording.") {
+		t.Errorf("the prompt did not reach the model: %q", text.Text)
+	}
+}
+
 func TestTranscriberProgressAndCancel(t *testing.T) {
 	skipHeavy(t)
 	audio := repoFixture(t, "crates/kjarni/tests/fixtures/two_speakers.flac")

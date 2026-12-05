@@ -176,8 +176,8 @@ func TestNativeStructSizes(t *testing.T) {
 	if s := unsafe.Sizeof(ffiTranscription{}); s != 56 {
 		t.Errorf("transcription is %d bytes, not 56", s)
 	}
-	if s := unsafe.Sizeof(ffiTranscriberConfig{}); s != 48 {
-		t.Errorf("config is %d bytes, not 48", s)
+	if s := unsafe.Sizeof(ffiTranscriberConfig{}); s != 64 {
+		t.Errorf("config is %d bytes, not 64", s)
 	}
 }
 
