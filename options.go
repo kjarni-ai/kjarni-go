@@ -148,7 +148,7 @@ func WithMaxSpeakers(n int) Option {
 
 // WithPrompt gives a Transcriber text to expect, such as the names, places
 // and terms in the recording, spelled as they should be written. Whisper reads
-// it as if it were said just before each 30-second window; a sentence in the
+// it as if it were said just before the recording; a sentence in the
 // style of the transcript works better than a bare list. Qwen3-ASR reads it as
 // its context. Kyutai takes no prompt.
 func WithPrompt(text string) Option {

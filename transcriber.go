@@ -233,15 +233,21 @@ func probabilityOf(p float32) *float32 {
 	return &p
 }
 
-// Transcriber turns speech into text with Whisper.
+// Transcriber turns speech into text with Whisper, Kyutai or Qwen3-ASR.
 type Transcriber struct {
 	handle uintptr
 	mu     sync.Mutex
 	closed bool
 }
 
-// NewTranscriber loads a Whisper model, downloading it on first use. Pass "" for
-// whisper-small. See WithLanguage and WithTranslate.
+// NewTranscriber loads a speech-to-text model (Whisper, Kyutai or Qwen3-ASR),
+// downloading it on first use. Pass "" for whisper-small. When WithModelPath
+// is given, the model name is ignored and the folder's own config decides the
+// model family: config-moshi-server.toml (in the folder or model/) or
+// config.json with "model_type": "stt" loads Kyutai, "whisper" loads Whisper,
+// and "qwen3_asr" loads Qwen3-ASR. For example, a local Icelandic Kyutai
+// fine-tune loads with NewTranscriber("", WithModelPath("/path/to/kyutai-icelandic"))
+// and works with Live. See WithLanguage and WithTranslate.
 func NewTranscriber(model string, opts ...Option) (*Transcriber, error) {
 	if err := ensureInit(); err != nil {
 		return nil, err
@@ -278,7 +284,7 @@ func NewTranscriber(model string, opts ...Option) (*Transcriber, error) {
 	return &Transcriber{handle: handle}, nil
 }
 
-// TranscribeFile transcribes a wav, mp3, flac, ogg, m4a, mp4 or aac file.
+// TranscribeFile transcribes a wav, mp3, flac, ogg, opus, m4a, mp4, aac, webm or mkv file.
 func (t *Transcriber) TranscribeFile(path string) (*Transcript, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

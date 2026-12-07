@@ -350,6 +350,28 @@ func (c *Chat) ContextSize() int {
 	return int(r)
 }
 
+// CountTokens says how many tokens text takes for this model, as a prompt is
+// encoded for generation: for fitting text into ContextSize, such as a long
+// transcript cut into parts that fit.
+func (c *Chat) CountTokens(text string) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return 0, errors.New("chat is closed")
+	}
+	if _chatCountTokensSym == 0 {
+		return 0, errors.New("this Kjarni library has no kjarni_chat_count_tokens; update it")
+	}
+	textPtr, keepText := cString(text)
+	defer keepText()
+	var count uintptr
+	r1, _, _ := purego.SyscallN(_chatCountTokensSym, c.handle, textPtr, uintptr(unsafe.Pointer(&count)))
+	if code := int32(r1); code != 0 {
+		return 0, lastError(code)
+	}
+	return int(count), nil
+}
+
 // create a stateful conversation with history management
 func (c *Chat) Conversation() (*ChatConversation, error) {
 	c.mu.Lock()

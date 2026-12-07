@@ -38,8 +38,9 @@ type LiveTranscription struct {
 
 // Live starts transcribing audio as it is recorded, such as from a microphone:
 // push mono samples at sampleRate as they arrive and get back the words they
-// complete, about half a second behind the speech. It needs a streaming model,
-// "kyutai-stt-1b-en-fr"; Whisper and Qwen3-ASR return an error.
+// complete, about half a second behind the speech. It needs a streaming Kyutai
+// model, such as "kyutai-stt-1b-en-fr" or a local Kyutai folder via
+// WithModelPath; Whisper and Qwen3-ASR return an error.
 //
 // The session keeps the model loaded, so the transcriber may be closed first.
 func (t *Transcriber) Live(sampleRate int) (*LiveTranscription, error) {

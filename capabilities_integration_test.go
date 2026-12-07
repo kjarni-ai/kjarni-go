@@ -227,6 +227,22 @@ func TestIndexAndSearch(t *testing.T) {
 		}
 	}
 
+	either, err := s.SearchWithOptions(index, "programming", Hybrid,
+		SearchOptions{Filter: &SearchFilter{Sources: []string{"cats.txt", "tea.txt"}}})
+	if err != nil || len(either) == 0 {
+		t.Fatalf("search with a filter = %v, %v", either, err)
+	}
+	for _, h := range either {
+		if src, _ := h.Metadata["source"].(string); strings.HasSuffix(src, "rust.md") {
+			t.Errorf("a filter on cats.txt and tea.txt let through %v", h.Metadata)
+		}
+	}
+	none, err := s.SearchWithOptions(index, "cats", Hybrid,
+		SearchOptions{Filter: &SearchFilter{Must: map[string]string{"chunk_index": "99"}}})
+	if err != nil || len(none) != 0 {
+		t.Errorf("a must pair no chunk has = %v, %v", none, err)
+	}
+
 	if _, err := s.Search(filepath.Join(docs, "nope"), "x", Hybrid); err == nil {
 		t.Error("searching a missing index succeeded")
 	}
@@ -598,6 +614,10 @@ func TestChat(t *testing.T) {
 		t.Fatalf("NewChat: %v", err)
 	}
 	defer c.Close()
+	// transformers' tokenizer gives 5 ids for this text.
+	if n, err := c.CountTokens("The capital of Iceland is"); err != nil || n != 5 {
+		t.Errorf("CountTokens = %d, %v; want 5", n, err)
+	}
 	greedy := GreedyGenerationConfig()
 	greedy.MaxNewTokens = 24
 

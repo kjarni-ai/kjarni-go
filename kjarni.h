@@ -720,6 +720,16 @@ typedef struct KjarniSearchOptions {
   const char *source_pattern;
   const char *filter_key;
   const char *filter_value;
+  /**
+   * A metadata filter as JSON: an object with any of `must` (pairs every
+   * result has), `should` (a list of such objects, any one of which is
+   * enough), `must_not` (pairs no result has) and `sources` (glob patterns,
+   * any one of which the source matches). Values are strings, numbers or
+   * booleans. `filter_key`/`filter_value` add one more `must` pair, and
+   * `source_pattern` one more pattern. Invalid JSON or an unknown key is
+   * `InvalidConfig`. Null for none.
+   */
+  const char *filter_json;
 } KjarniSearchOptions;
 
 typedef struct KjarniSearcherConfig {
@@ -767,7 +777,7 @@ typedef struct KjarniSummarizerConfig {
 typedef struct KjarniTranscriberConfig {
   enum KjarniDevice device;
   /**
-   * Model name, e.g. "whisper-small" (the default), "whisper-large-v3-turbo" or "whisper-large-v3".
+   * Model name, e.g. "whisper-small" (the default), "whisper-large-v3-turbo", "whisper-large-v3", "kyutai-stt-1b-en-fr" or "qwen3-asr-0.6b".
    */
   const char *model_name;
   /**
@@ -784,8 +794,11 @@ typedef struct KjarniTranscriberConfig {
    */
   int32_t quiet;
   /**
-   * Folder holding a Whisper model in the Hugging Face layout, used instead of
-   * `model_name`. Null uses the registry.
+   * Folder holding a Whisper, Kyutai or Qwen3-ASR model, used instead of
+   * `model_name` (which is ignored when set). The folder's own config decides
+   * the model family: `config-moshi-server.toml` (in the folder or `model/`)
+   * or `config.json` with `"model_type": "stt"` loads Kyutai, `"whisper"`
+   * loads Whisper, and `"qwen3_asr"` loads Qwen3-ASR. Null uses the registry.
    */
   const char *model_path;
   /**
@@ -802,7 +815,7 @@ typedef struct KjarniTranscriberConfig {
   /**
    * Text the model should expect, such as the names and terms in the
    * recording spelled as they should be written. Whisper reads it as if it
-   * were said before each 30-second window; Qwen3-ASR as its context.
+   * were said before the recording; Qwen3-ASR as its context.
    * Null for none. Kyutai takes no prompt.
    */
   const char *prompt;
@@ -911,7 +924,8 @@ typedef struct KjarniTranslatorConfig {
   const char *cache_dir;
   /**
    * Model name. Null picks by the `from` and `to` below: Opus-MT for English and
-   * German, otherwise "flan-t5-base", which often returns the input unchanged.
+   * German, French, Spanish or Chinese in either direction, otherwise
+   * "flan-t5-base", which often returns the input unchanged.
    */
   const char *model_name;
   /**
@@ -1218,6 +1232,21 @@ uintptr_t kjarni_chat_model_name(const struct KjarniChat *chat, char *buf, uintp
  * Get the context window size.
  */
 uintptr_t kjarni_chat_context_size(const struct KjarniChat *chat);
+
+/**
+ * How many tokens `text` takes for this model, as a prompt is encoded for
+ * generation (with the model's start token, where it has one): for fitting
+ * text into [`kjarni_chat_context_size`], such as a long transcript cut into
+ * parts that fit.
+ *
+ * # Safety
+ * - `chat` must be a valid handle from `kjarni_chat_new`
+ * - `text` must be a valid UTF-8 C string
+ * - `out` must be a valid pointer
+ */
+enum KjarniErrorCode kjarni_chat_count_tokens(const struct KjarniChat *chat,
+                                              const char *text,
+                                              uintptr_t *out);
 
 /**
  * # Safety
@@ -2327,7 +2356,7 @@ enum KjarniErrorCode kjarni_transcriber_new(const struct KjarniTranscriberConfig
 void kjarni_transcriber_free(struct KjarniTranscriber *transcriber);
 
 /**
- * Transcribe an audio file (wav, mp3, flac, ogg, m4a, mp4, m4b, mov or aac).
+ * Transcribe an audio file (wav, mp3, flac, ogg, opus, m4a, mp4, m4b, mov, aac, webm, mkv or mka).
  *
  * # Safety
  *

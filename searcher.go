@@ -44,6 +44,20 @@ type SearchOptions struct {
 	// FilterKey and FilterValue keep only chunks whose metadata has that pair.
 	FilterKey   string
 	FilterValue string
+	// Filter sets several conditions at once, combined with the fields above.
+	Filter *SearchFilter
+}
+
+// SearchFilter keeps only chunks whose metadata passes every part that is set.
+type SearchFilter struct {
+	// Must lists pairs every result has.
+	Must map[string]string `json:"must,omitempty"`
+	// Should lists groups of pairs: a result has every pair of at least one group.
+	Should []map[string]string `json:"should,omitempty"`
+	// MustNot lists pairs no result has.
+	MustNot map[string]string `json:"must_not,omitempty"`
+	// Sources lists `*` and `**` patterns, any one of which the result's source matches.
+	Sources []string `json:"sources,omitempty"`
 }
 
 type ffiSearcherConfig struct {
@@ -68,6 +82,7 @@ type ffiSearchOptions struct {
 	SourcePattern uintptr
 	FilterKey     uintptr
 	FilterValue   uintptr
+	FilterJSON    uintptr
 }
 
 type ffiSearchResult struct {
@@ -160,6 +175,18 @@ func (s *Searcher) SearchWithOptions(indexPath string, query string, mode Search
 	defer keepKey()
 	valuePtr, keepValue := cStringOrNull(opts.FilterValue)
 	defer keepValue()
+	var filterJSON string
+	if opts.Filter != nil {
+		encoded, err := json.Marshal(opts.Filter)
+		if err != nil {
+			return nil, err
+		}
+		if string(encoded) != "{}" {
+			filterJSON = string(encoded)
+		}
+	}
+	filterPtr, keepFilter := cStringOrNull(filterJSON)
+	defer keepFilter()
 
 	var searchOpts ffiSearchOptions
 	searchOpts.Mode = int32(mode)
@@ -177,6 +204,7 @@ func (s *Searcher) SearchWithOptions(indexPath string, query string, mode Search
 	searchOpts.SourcePattern = sourcePtr
 	searchOpts.FilterKey = keyPtr
 	searchOpts.FilterValue = valuePtr
+	searchOpts.FilterJSON = filterPtr
 
 	var results ffiSearchResults
 	r1, _, _ := purego.SyscallN(

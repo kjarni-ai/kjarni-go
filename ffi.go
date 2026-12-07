@@ -128,6 +128,7 @@ var (
 	_chatStreamSym           uintptr
 	_chatModelNameSym        uintptr
 	_chatContextSizeSym      uintptr
+	_chatCountTokensSym      uintptr
 	_chatConversationNewSym  uintptr
 	_chatConversationFree    func(handle uintptr)
 	_chatConversationSendSym   uintptr
@@ -347,6 +348,8 @@ func initFFI() error {
 	if err != nil {
 		return err
 	}
+	// Optional, so a library built before it still loads.
+	_chatCountTokensSym, _ = symbol(handle, "kjarni_chat_count_tokens")
 	_chatConversationNewSym, err = symbol(handle, "kjarni_chat_conversation_new")
 	if err != nil {
 		return err
