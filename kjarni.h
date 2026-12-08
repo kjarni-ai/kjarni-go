@@ -66,6 +66,16 @@ typedef enum KjarniErrorCode {
    */
   KJARNI_ERROR_CODE_PANIC = 11,
   /**
+   * The model is not in the cache, and automatic downloads are off
+   * (`kjarni_models_set_auto_download`); download it first.
+   */
+  KJARNI_ERROR_CODE_MODEL_NOT_DOWNLOADED = 12,
+  /**
+   * The model is loaded in this process, so it cannot be deleted or
+   * replaced; free it first.
+   */
+  KJARNI_ERROR_CODE_MODEL_IN_USE = 13,
+  /**
    * Unknown error
    */
   KJARNI_ERROR_CODE_UNKNOWN = 255,
@@ -1890,6 +1900,102 @@ enum KjarniErrorCode kjarni_model_download(const char *name,
                                            const struct KjarniCancelToken *cancel_token);
 
 /**
+ * The model cache folder in use: the one `kjarni_models_set_cache_dir` set,
+ * else `KJARNI_CACHE_DIR`, else the platform's cache folder.
+ *
+ * # Safety
+ *
+ * `out` must be a valid, writable pointer; it receives a string the caller
+ * frees with `kjarni_string_free`.
+ */
+enum KjarniErrorCode kjarni_models_cache_dir(char **out);
+
+/**
+ * Makes `dir` the model cache for this process, ahead of `KJARNI_CACHE_DIR`;
+ * null goes back to `KJARNI_CACHE_DIR` and the platform's cache folder. For a
+ * host whose environment variables do not reach native code, such as .NET on
+ * Linux and macOS. Affects models created afterwards.
+ *
+ * # Safety
+ *
+ * `dir` must be null or a nul-terminated string.
+ */
+enum KjarniErrorCode kjarni_models_set_cache_dir(const char *dir);
+
+/**
+ * Whether creating a model downloads it when it is missing (1, the default),
+ * or fails at once with `KJARNI_ERROR_CODE_MODEL_NOT_DOWNLOADED` (0), for an
+ * app that downloads up front with `kjarni_model_download` and its progress.
+ * `kjarni_model_download` downloads either way.
+ */
+void kjarni_models_set_auto_download(int32_t on);
+
+/**
+ * See `kjarni_models_set_auto_download`: 1 or 0.
+ */
+int32_t kjarni_models_auto_download(void);
+
+/**
+ * The model's folder in the cache, whether or not it is there.
+ *
+ * # Safety
+ *
+ * - `name` must be a nul-terminated string.
+ * - `out` must be a valid, writable pointer; it receives a string the caller
+ *   frees with `kjarni_string_free`.
+ */
+enum KjarniErrorCode kjarni_model_folder(const char *name, char **out);
+
+/**
+ * The bytes in the model's folder, a partial download included; 0 when it
+ * has none.
+ *
+ * # Safety
+ *
+ * - `name` must be a nul-terminated string.
+ * - `out` must be a valid, writable pointer.
+ */
+enum KjarniErrorCode kjarni_model_bytes_on_disk(const char *name, uint64_t *out);
+
+/**
+ * Whether the model's folder holds an interrupted download, which the next
+ * `kjarni_model_download` resumes: 1 or 0.
+ *
+ * # Safety
+ *
+ * - `name` must be a nul-terminated string.
+ * - `out` must be a valid, writable pointer.
+ */
+enum KjarniErrorCode kjarni_model_is_partial(const char *name, int32_t *out);
+
+/**
+ * Deletes the model's folder from the cache, a partial download included.
+ * `deleted`, if not null, receives 1 if there was one and 0 if not. Fails
+ * with `KJARNI_ERROR_CODE_MODEL_IN_USE` while the model is loaded in this
+ * process.
+ *
+ * # Safety
+ *
+ * - `name` must be a nul-terminated string.
+ * - `deleted` must be null or a valid, writable pointer.
+ */
+enum KjarniErrorCode kjarni_model_delete(const char *name, int32_t *deleted);
+
+/**
+ * Copies the model from `folder` into the cache, for a machine with no
+ * connection: `folder` holds what a download leaves (config.json, the
+ * tokenizer, and model.safetensors or a sharded index with every shard).
+ * Replaces what the cache had. Fails with `KJARNI_ERROR_CODE_INVALID_CONFIG`
+ * when files are missing, and `KJARNI_ERROR_CODE_MODEL_IN_USE` while the
+ * model is loaded in this process.
+ *
+ * # Safety
+ *
+ * `name` and `folder` must be nul-terminated strings.
+ */
+enum KjarniErrorCode kjarni_model_import(const char *name, const char *folder);
+
+/**
  * Free the entities `kjarni_ner_recognize` returned.
  *
  * # Safety
@@ -2356,7 +2462,7 @@ enum KjarniErrorCode kjarni_transcriber_new(const struct KjarniTranscriberConfig
 void kjarni_transcriber_free(struct KjarniTranscriber *transcriber);
 
 /**
- * Transcribe an audio file (wav, mp3, flac, ogg, opus, m4a, mp4, m4b, mov, aac, webm, mkv or mka).
+ * Transcribe an audio file (wav, mp3, flac, ogg, oga, opus, m4a, mp4, m4b, mov, aac, webm, weba, mkv or mka).
  *
  * # Safety
  *

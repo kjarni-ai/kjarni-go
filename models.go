@@ -47,6 +47,128 @@ func IsModelDownloaded(name string) (bool, error) {
 	return out != 0, nil
 }
 
+// callModels runs sym with args, returning the engine's error for a non-zero code.
+func callModels(sym uintptr, args ...uintptr) error {
+	if err := ensureInit(); err != nil {
+		return err
+	}
+	if sym == 0 {
+		return errNoModelCache
+	}
+	if code := int32(callSym(sym, args...)); code != 0 {
+		return lastError(code)
+	}
+	return nil
+}
+
+func callSym(sym uintptr, args ...uintptr) uintptr {
+	r1, _, _ := purego.SyscallN(sym, args...)
+	return r1
+}
+
+// ModelCacheDir is the model cache folder in use: the one SetModelCacheDir
+// set, else KJARNI_CACHE_DIR, else the platform's cache folder.
+func ModelCacheDir() (string, error) {
+	var out uintptr
+	if err := callModels(_modelsCacheDirSym, uintptr(unsafe.Pointer(&out))); err != nil {
+		return "", err
+	}
+	return takeString(out), nil
+}
+
+// SetModelCacheDir makes dir the model cache for this process, for models
+// created afterwards; "" goes back to KJARNI_CACHE_DIR and the default.
+func SetModelCacheDir(dir string) error {
+	dirPtr, keep := cStringOrNull(dir)
+	defer keep()
+	return callModels(_modelsSetCacheDirSym, dirPtr)
+}
+
+// AutoDownload says whether creating a model downloads it when it is missing,
+// which is the default.
+func AutoDownload() (bool, error) {
+	if err := ensureInit(); err != nil {
+		return false, err
+	}
+	if _modelsAutoDlSym == 0 {
+		return false, errNoModelCache
+	}
+	return int32(callSym(_modelsAutoDlSym)) != 0, nil
+}
+
+// SetAutoDownload with false makes creating a model that is not downloaded
+// fail at once with ErrModelNotDownloaded, rather than fetch it: download it
+// first with DownloadModel.
+func SetAutoDownload(on bool) error {
+	if err := ensureInit(); err != nil {
+		return err
+	}
+	if _modelsSetAutoDlSym == 0 {
+		return errNoModelCache
+	}
+	var v uintptr
+	if on {
+		v = 1
+	}
+	callSym(_modelsSetAutoDlSym, v)
+	return nil
+}
+
+// ModelFolder is the model's folder in the cache, whether or not it is there.
+func ModelFolder(name string) (string, error) {
+	namePtr, keep := cString(name)
+	defer keep()
+	var out uintptr
+	if err := callModels(_modelFolderSym, namePtr, uintptr(unsafe.Pointer(&out))); err != nil {
+		return "", err
+	}
+	return takeString(out), nil
+}
+
+// ModelBytesOnDisk is the bytes in the model's folder, a partial download
+// included.
+func ModelBytesOnDisk(name string) (uint64, error) {
+	namePtr, keep := cString(name)
+	defer keep()
+	var out uint64
+	err := callModels(_modelBytesOnDiskSym, namePtr, uintptr(unsafe.Pointer(&out)))
+	return out, err
+}
+
+// IsModelPartial says whether the model's folder holds an interrupted
+// download, which the next DownloadModel resumes.
+func IsModelPartial(name string) (bool, error) {
+	namePtr, keep := cString(name)
+	defer keep()
+	var out int32
+	err := callModels(_modelIsPartialSym, namePtr, uintptr(unsafe.Pointer(&out)))
+	return out != 0, err
+}
+
+// DeleteModel deletes the model from the cache, a partial download included,
+// and says whether there was anything to delete. It fails with ErrModelInUse
+// while the model is loaded in this process.
+func DeleteModel(name string) (bool, error) {
+	namePtr, keep := cString(name)
+	defer keep()
+	var out int32
+	err := callModels(_modelDeleteSym, namePtr, uintptr(unsafe.Pointer(&out)))
+	return out != 0, err
+}
+
+// ImportModel copies a model into the cache from folder, for a machine with no
+// connection. folder holds what a download leaves: config.json, the tokenizer,
+// and model.safetensors or a sharded index with every shard. It fails with
+// ErrInvalidConfig when files are missing, and ErrModelInUse while the model
+// is loaded.
+func ImportModel(name, folder string) error {
+	namePtr, keepName := cString(name)
+	defer keepName()
+	folderPtr, keepFolder := cString(folder)
+	defer keepFolder()
+	return callModels(_modelImportSym, namePtr, folderPtr)
+}
+
 // ModelDownloadBytes is about how many bytes downloading name fetches.
 func ModelDownloadBytes(name string) (uint64, error) {
 	if err := ensureInit(); err != nil {

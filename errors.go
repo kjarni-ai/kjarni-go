@@ -19,8 +19,14 @@ const (
 	ErrStreamEnded     ErrorCode = 10
 	// ErrPanic reports a panic in the native engine caught at the ABI boundary. The
 	// operation failed and its outputs are undefined; the handle stays valid to Close.
-	ErrPanic   ErrorCode = 11
-	ErrUnknown ErrorCode = 255
+	ErrPanic ErrorCode = 11
+	// ErrModelNotDownloaded reports a model that is not in the cache while
+	// automatic downloads are off (SetAutoDownload); download it first.
+	ErrModelNotDownloaded ErrorCode = 12
+	// ErrModelInUse reports a model loaded in this process, which cannot be
+	// deleted or replaced until it is closed.
+	ErrModelInUse ErrorCode = 13
+	ErrUnknown    ErrorCode = 255
 )
 
 // KjarniError is an error returned by the kjarni engine.

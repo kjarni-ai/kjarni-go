@@ -179,6 +179,15 @@ var (
 	_modelIsDownloadedSym  uintptr
 	_modelDownloadBytesSym uintptr
 	_modelDownloadSym      uintptr
+	_modelsCacheDirSym     uintptr
+	_modelsSetCacheDirSym  uintptr
+	_modelsSetAutoDlSym    uintptr
+	_modelsAutoDlSym       uintptr
+	_modelFolderSym        uintptr
+	_modelBytesOnDiskSym   uintptr
+	_modelIsPartialSym     uintptr
+	_modelDeleteSym        uintptr
+	_modelImportSym        uintptr
 
 	// Summarizer
 	_summarizerNewSym       uintptr
@@ -428,6 +437,15 @@ func initFFI() error {
 	_modelIsDownloadedSym, _ = symbol(handle, "kjarni_model_is_downloaded")
 	_modelDownloadBytesSym, _ = symbol(handle, "kjarni_model_download_bytes")
 	_modelDownloadSym, _ = symbol(handle, "kjarni_model_download")
+	_modelsCacheDirSym, _ = symbol(handle, "kjarni_models_cache_dir")
+	_modelsSetCacheDirSym, _ = symbol(handle, "kjarni_models_set_cache_dir")
+	_modelsSetAutoDlSym, _ = symbol(handle, "kjarni_models_set_auto_download")
+	_modelsAutoDlSym, _ = symbol(handle, "kjarni_models_auto_download")
+	_modelFolderSym, _ = symbol(handle, "kjarni_model_folder")
+	_modelBytesOnDiskSym, _ = symbol(handle, "kjarni_model_bytes_on_disk")
+	_modelIsPartialSym, _ = symbol(handle, "kjarni_model_is_partial")
+	_modelDeleteSym, _ = symbol(handle, "kjarni_model_delete")
+	_modelImportSym, _ = symbol(handle, "kjarni_model_import")
 
 	// Summarizer
 	if _summarizerNewSym, err = symbol(handle, "kjarni_summarizer_new"); err != nil {

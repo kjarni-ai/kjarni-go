@@ -15,19 +15,21 @@ func TestErrorCodesMatchHeader(t *testing.T) {
 	// Go name for each C enumerator. The C side owns the values; this map only
 	// records which Go constant is meant to mirror which enumerator.
 	want := map[string]ErrorCode{
-		"KJARNI_ERROR_CODE_OK":               ErrOk,
-		"KJARNI_ERROR_CODE_NULL_POINTER":     ErrNullPointer,
-		"KJARNI_ERROR_CODE_INVALID_UTF8":     ErrInvalidUtf8,
-		"KJARNI_ERROR_CODE_MODEL_NOT_FOUND":  ErrModelNotFound,
-		"KJARNI_ERROR_CODE_LOAD_FAILED":      ErrLoadFailed,
-		"KJARNI_ERROR_CODE_INFERENCE_FAILED": ErrInferenceFailed,
-		"KJARNI_ERROR_CODE_GPU_UNAVAILABLE":  ErrGpuUnavailable,
-		"KJARNI_ERROR_CODE_INVALID_CONFIG":   ErrInvalidConfig,
-		"KJARNI_ERROR_CODE_CANCELLED":        ErrCancelled,
-		"KJARNI_ERROR_CODE_TIMEOUT":          ErrTimeout,
-		"KJARNI_ERROR_CODE_STREAM_ENDED":     ErrStreamEnded,
-		"KJARNI_ERROR_CODE_PANIC":            ErrPanic,
-		"KJARNI_ERROR_CODE_UNKNOWN":          ErrUnknown,
+		"KJARNI_ERROR_CODE_OK":                   ErrOk,
+		"KJARNI_ERROR_CODE_NULL_POINTER":         ErrNullPointer,
+		"KJARNI_ERROR_CODE_INVALID_UTF8":         ErrInvalidUtf8,
+		"KJARNI_ERROR_CODE_MODEL_NOT_FOUND":      ErrModelNotFound,
+		"KJARNI_ERROR_CODE_LOAD_FAILED":          ErrLoadFailed,
+		"KJARNI_ERROR_CODE_INFERENCE_FAILED":     ErrInferenceFailed,
+		"KJARNI_ERROR_CODE_GPU_UNAVAILABLE":      ErrGpuUnavailable,
+		"KJARNI_ERROR_CODE_INVALID_CONFIG":       ErrInvalidConfig,
+		"KJARNI_ERROR_CODE_CANCELLED":            ErrCancelled,
+		"KJARNI_ERROR_CODE_TIMEOUT":              ErrTimeout,
+		"KJARNI_ERROR_CODE_STREAM_ENDED":         ErrStreamEnded,
+		"KJARNI_ERROR_CODE_PANIC":                ErrPanic,
+		"KJARNI_ERROR_CODE_MODEL_NOT_DOWNLOADED": ErrModelNotDownloaded,
+		"KJARNI_ERROR_CODE_MODEL_IN_USE":         ErrModelInUse,
+		"KJARNI_ERROR_CODE_UNKNOWN":              ErrUnknown,
 	}
 
 	header, err := os.ReadFile(findHeader(t))
