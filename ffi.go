@@ -169,6 +169,7 @@ var (
 	_transcriptionSRTSym uintptr
 	_transcriptionVTTSym uintptr
 	_indexRemoveSym      uintptr
+	_indexerSyncSym      uintptr
 	// Progress and cancellation for a transcription.
 	_transcriberTranscribeFileWithSym uintptr
 	_transcriberTranscribePCMWithSym  uintptr
@@ -217,6 +218,14 @@ var (
 	_nerFreeSym      uintptr
 	_nerRecognizeSym uintptr
 	_entitiesFreeSym uintptr
+
+	// Pronunciation. Optional too: a library from before it leaves these zero
+	// and NewPronouncer reports it.
+	_pronouncerNewSym            uintptr
+	_pronouncerFreeSym           uintptr
+	_pronouncerPronounceSym      uintptr
+	_pronouncerPronounceBatchSym uintptr
+	_stringArrayFreeSym          uintptr
 )
 
 func initFFI() error {
@@ -429,6 +438,7 @@ func initFFI() error {
 	_transcriptionSRTSym, _ = symbol(handle, "kjarni_transcription_srt")
 	_transcriptionVTTSym, _ = symbol(handle, "kjarni_transcription_vtt")
 	_indexRemoveSym, _ = symbol(handle, "kjarni_index_remove")
+	_indexerSyncSym, _ = symbol(handle, "kjarni_indexer_sync")
 	_transcriberTranscribeFileWithSym, _ = symbol(handle, "kjarni_transcriber_transcribe_file_with")
 	_transcriberTranscribePCMWithSym, _ = symbol(handle, "kjarni_transcriber_transcribe_pcm_with")
 	_cancelTokenNewSym, _ = symbol(handle, "kjarni_cancel_token_new")
@@ -480,6 +490,12 @@ func initFFI() error {
 	_nerFreeSym, _ = symbol(handle, "kjarni_ner_free")
 	_nerRecognizeSym, _ = symbol(handle, "kjarni_ner_recognize")
 	_entitiesFreeSym, _ = symbol(handle, "kjarni_entities_free")
+
+	_pronouncerNewSym, _ = symbol(handle, "kjarni_pronouncer_new")
+	_pronouncerFreeSym, _ = symbol(handle, "kjarni_pronouncer_free")
+	_pronouncerPronounceSym, _ = symbol(handle, "kjarni_pronouncer_pronounce")
+	_pronouncerPronounceBatchSym, _ = symbol(handle, "kjarni_pronouncer_pronounce_batch")
+	_stringArrayFreeSym, _ = symbol(handle, "kjarni_string_array_free")
 
 	return nil
 }

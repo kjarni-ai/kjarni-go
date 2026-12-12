@@ -20,6 +20,28 @@ type IndexStats struct {
 	ElapsedMs        uint64
 }
 
+// SyncStats says what Sync changed.
+type SyncStats struct {
+	// FilesAdded is how many files were not in the index before.
+	FilesAdded int
+	// FilesUpdated is how many files changed size or modification time and were embedded again.
+	FilesUpdated int
+	// FilesRemoved is how many indexed files were gone, their chunks removed.
+	FilesRemoved int
+	// FilesUnchanged is how many files were left as they were.
+	FilesUnchanged int
+	// ChunksAdded is how many chunks were embedded.
+	ChunksAdded int
+}
+
+type ffiSyncStats struct {
+	FilesAdded     uintptr
+	FilesUpdated   uintptr
+	FilesRemoved   uintptr
+	FilesUnchanged uintptr
+	ChunksAdded    uintptr
+}
+
 type ffiIndexerConfig struct {
 	Device          int32
 	_               int32 // padding
@@ -118,7 +140,9 @@ func (idx *Indexer) Recreate(indexPath string, inputs []string) (*IndexStats, er
 }
 
 // Add indexes more files and directories into the existing index at indexPath,
-// returning how many chunks were added.
+// returning how many chunks were added. Every file given is embedded again and
+// a file already in the index has its chunks replaced; files deleted from disk
+// stay in the index. To keep an index in step with a folder, use Sync.
 func (idx *Indexer) Add(indexPath string, inputs []string) (int, error) {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
@@ -141,6 +165,44 @@ func (idx *Indexer) Add(indexPath string, inputs []string) (int, error) {
 		return 0, lastError(code)
 	}
 	return int(added), nil
+}
+
+// Sync brings the index at indexPath up to date with its files: it embeds new
+// files and files whose size or modification time changed, removes the chunks
+// of indexed files that are gone from under inputs, and leaves unchanged files
+// alone. It creates the index when there is none.
+func (idx *Indexer) Sync(indexPath string, inputs []string) (*SyncStats, error) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if idx.closed {
+		return nil, errors.New("indexer is closed")
+	}
+	if _indexerSyncSym == 0 {
+		return nil, errors.New("this Kjarni library cannot sync an index; update it")
+	}
+	if len(inputs) == 0 {
+		return &SyncStats{}, nil
+	}
+
+	pathPtr, keepPath := cString(indexPath)
+	defer keepPath()
+	inputsPtr, keepInputs := cStringArray(inputs)
+	defer keepInputs()
+
+	var stats ffiSyncStats
+	// No progress callback and no cancel token.
+	r1, _, _ := purego.SyscallN(_indexerSyncSym, idx.handle, pathPtr, inputsPtr, uintptr(len(inputs)),
+		0, 0, 0, uintptr(unsafe.Pointer(&stats)))
+	if code := int32(r1); code != 0 {
+		return nil, lastError(code)
+	}
+	return &SyncStats{
+		FilesAdded:     int(stats.FilesAdded),
+		FilesUpdated:   int(stats.FilesUpdated),
+		FilesRemoved:   int(stats.FilesRemoved),
+		FilesUnchanged: int(stats.FilesUnchanged),
+		ChunksAdded:    int(stats.ChunksAdded),
+	}, nil
 }
 
 func (idx *Indexer) create(indexPath string, inputs []string, force bool) (*IndexStats, error) {

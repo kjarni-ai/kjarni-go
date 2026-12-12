@@ -215,6 +215,11 @@ typedef struct KjarniLiveTranscription KjarniLiveTranscription;
 typedef struct KjarniNer KjarniNer;
 
 /**
+ * Opaque handle to a Pronouncer.
+ */
+typedef struct KjarniPronouncer KjarniPronouncer;
+
+/**
  * Opaque handle to a Reranker
  */
 typedef struct KjarniReranker KjarniReranker;
@@ -302,6 +307,23 @@ typedef struct KjarniChatConfig {
    * reads every weight once per token.
    */
   int32_t quantized;
+  /**
+   * With the GPU, non-zero keeps a mixture of experts' routed experts in
+   * RAM and runs them on the CPU, with everything else on the GPU. The
+   * experts are most of such a model, so it fits a far smaller card.
+   */
+  int32_t cpu_moe;
+  /**
+   * With the GPU, keeps the routed experts of the first N layers in RAM and
+   * the rest on the GPU, for a mixture of experts that almost fits.
+   * 0 = none. Ignored when cpu_moe is set.
+   */
+  int32_t n_cpu_moe;
+  /**
+   * With the GPU, non-zero keeps the token embedding table in RAM and looks
+   * each token up on the CPU. Qwen 3.5 models for now.
+   */
+  int32_t cpu_embeddings;
 } KjarniChatConfig;
 
 /**
@@ -336,6 +358,11 @@ typedef struct KjarniGenerationConfig {
    * Sampling mode. -1 = default, 0 = greedy, 1 = sample.
    */
   int32_t do_sample;
+  /**
+   * Seeds the sampler, so the same seed, prompt, model and device give the
+   * same tokens. -1 (any negative value) = a fresh seed each generation.
+   */
+  int64_t seed;
 } KjarniGenerationConfig;
 
 /**
@@ -370,7 +397,7 @@ typedef struct KjarniClassifierConfig {
    */
   const char *model_name;
   /**
-   * Model path (NULL = use registry)
+   * A local model folder or `.kjq` file (NULL = use registry)
    */
   const char *model_path;
   /**
@@ -416,7 +443,7 @@ typedef struct KjarniEmbedderConfig {
    */
   const char *model_name;
   /**
-   * Path to local model (NULL = use registry)
+   * A local model folder or `.kjq` file (NULL = use registry)
    */
   const char *model_path;
   /**
@@ -593,6 +620,32 @@ typedef struct KjarniProgress {
 typedef void (*KjarniProgressCallbackFn)(struct KjarniProgress progress, void *user_data);
 
 /**
+ * What `kjarni_indexer_sync` changed.
+ */
+typedef struct KjarniSyncStats {
+  /**
+   * Files not in the index before
+   */
+  uintptr_t files_added;
+  /**
+   * Files whose size or modification time changed, embedded again
+   */
+  uintptr_t files_updated;
+  /**
+   * Indexed files no longer found, their chunks removed
+   */
+  uintptr_t files_removed;
+  /**
+   * Files left as they were
+   */
+  uintptr_t files_unchanged;
+  /**
+   * Chunks embedded
+   */
+  uintptr_t chunks_added;
+} KjarniSyncStats;
+
+/**
  * A word heard. `text` is owned by the enclosing [`KjarniLiveWords`].
  */
 typedef struct KjarniLiveWord {
@@ -684,6 +737,27 @@ typedef struct KjarniNerConfig {
 } KjarniNerConfig;
 
 /**
+ * Configuration for a Pronouncer.
+ */
+typedef struct KjarniPronouncerConfig {
+  enum KjarniDevice device;
+  const char *cache_dir;
+  /**
+   * Model name. Null for "byt5-g2p", the only one in the registry.
+   */
+  const char *model_name;
+  /**
+   * Folder holding a ByT5 grapheme-to-phoneme model in the Hugging Face layout,
+   * used instead of `model_name`. Null uses the registry.
+   */
+  const char *model_path;
+  /**
+   * Non-zero suppresses progress output.
+   */
+  int32_t quiet;
+} KjarniPronouncerConfig;
+
+/**
  * Single rerank result
  */
 typedef struct KjarniRerankResult {
@@ -706,6 +780,9 @@ typedef struct KjarniRerankerConfig {
   enum KjarniDevice device;
   const char *cache_dir;
   const char *model_name;
+  /**
+   * A local model folder or `.kjq` file (NULL = use registry)
+   */
   const char *model_path;
   int32_t quiet;
 } KjarniRerankerConfig;
@@ -1689,6 +1766,37 @@ enum KjarniErrorCode kjarni_indexer_add(struct KjarniIndexer *indexer,
                                         uintptr_t *documents_added);
 
 /**
+ * Brings an index up to date with its files: embeds new files and files whose
+ * size or modification time changed, removes the chunks of indexed files that
+ * are gone from under `inputs`, and leaves unchanged files alone. Creates the
+ * index when there is none. Unlike `kjarni_indexer_add`, nothing unchanged is
+ * embedded again and deleted files leave the index.
+ *
+ * `progress_callback` and `cancel_token` may be null.
+ *
+ * # Safety
+ *
+ * - `indexer` must be null, or a live handle returned by `kjarni_indexer_new` that has not
+ *   been freed.
+ * - `index_path` must be null, or a valid pointer to a nul-terminated C string.
+ * - `inputs` must point to `num_inputs` readable pointers, each null or a valid
+ *   nul-terminated C string that stays valid for the call.
+ * - `user_data` is passed to `progress_callback` unchanged and never read.
+ * - `cancel_token` must be null, or a live handle returned by `kjarni_cancel_token_new` that
+ *   has not been freed.
+ * - `out` must be a valid, writable pointer to a `KjarniSyncStats`. On `KJARNI_OK` it
+ *   receives the counts; on failure it is zeroed.
+ */
+enum KjarniErrorCode kjarni_indexer_sync(struct KjarniIndexer *indexer,
+                                         const char *index_path,
+                                         const char *const *inputs,
+                                         uintptr_t num_inputs,
+                                         KjarniProgressCallbackFn progress_callback,
+                                         void *user_data,
+                                         const struct KjarniCancelToken *cancel_token,
+                                         struct KjarniSyncStats *out);
+
+/**
  * Add documents to an existing index with progress callback and cancellation support.
  *
  * # Safety
@@ -2044,6 +2152,68 @@ void kjarni_ner_free(struct KjarniNer *ner);
 enum KjarniErrorCode kjarni_ner_recognize(struct KjarniNer *ner,
                                           const char *text,
                                           struct KjarniEntities *out);
+
+/**
+ * Get default pronouncer configuration.
+ */
+struct KjarniPronouncerConfig kjarni_pronouncer_config_default(void);
+
+/**
+ * Create a new Pronouncer. Downloads the model on first use.
+ *
+ * # Safety
+ *
+ * - `config` must be null (defaults) or point to a valid config whose strings
+ *   are null or nul-terminated.
+ * - `out` must be a valid, writable pointer.
+ */
+enum KjarniErrorCode kjarni_pronouncer_new(const struct KjarniPronouncerConfig *config,
+                                           struct KjarniPronouncer **out);
+
+/**
+ * Free a Pronouncer.
+ *
+ * # Safety
+ *
+ * - `pronouncer` must be null, or a handle from `kjarni_pronouncer_new` not
+ *   already freed.
+ */
+void kjarni_pronouncer_free(struct KjarniPronouncer *pronouncer);
+
+/**
+ * The pronunciation of a word in IPA. `language` is a CharsiuG2P language code
+ * such as "eng-us", "eng-uk", "ice" or "ger", with or without angle brackets;
+ * an empty language or word fails with `KJARNI_ERROR_INVALID_CONFIG`.
+ *
+ * # Safety
+ *
+ * - `pronouncer` must be a live handle; `word` and `language` nul-terminated
+ *   strings.
+ * - `out` must be a valid, writable pointer. On success it receives a string the
+ *   caller frees with `kjarni_string_free`; on failure it is set to null.
+ */
+enum KjarniErrorCode kjarni_pronouncer_pronounce(const struct KjarniPronouncer *pronouncer,
+                                                 const char *word,
+                                                 const char *language,
+                                                 char **out);
+
+/**
+ * The pronunciation of each word in IPA, in order, all in one language. Each is
+ * the same as `kjarni_pronouncer_pronounce` gives for that word.
+ *
+ * # Safety
+ *
+ * - `pronouncer` must be a live handle; `language` a nul-terminated string.
+ * - `words` must point to `num_words` valid, nul-terminated C strings, or be null
+ *   when `num_words` is 0.
+ * - `out` must be a valid, writable pointer. On `KJARNI_OK` it receives an array the
+ *   caller frees with `kjarni_string_array_free`; on failure it is set empty.
+ */
+enum KjarniErrorCode kjarni_pronouncer_pronounce_batch(const struct KjarniPronouncer *pronouncer,
+                                                       const char *const *words,
+                                                       uintptr_t num_words,
+                                                       const char *language,
+                                                       struct KjarniStringArray *out);
 
 /**
  * Puts a cross-encoder logit on a 0..1 scale.

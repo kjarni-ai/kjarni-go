@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // skipHeavy skips tests that need a model of several hundred megabytes when
@@ -554,6 +555,101 @@ func TestTranslator(t *testing.T) {
 	defer bare.Close()
 	_, err = bare.Translate("hello")
 	wantCode(t, err, ErrInvalidConfig)
+}
+
+// The IPA is transformers' greedy output on the same checkpoint.
+func TestPronouncer(t *testing.T) {
+	skipHeavy(t)
+	if err := ensureInit(); err != nil {
+		t.Fatal(err)
+	}
+	if _pronouncerNewSym == 0 {
+		t.Skip("this Kjarni library has no kjarni_pronouncer_new")
+	}
+	p, err := NewPronouncer("", WithQuiet(true))
+	if err != nil {
+		t.Fatalf("NewPronouncer: %v", err)
+	}
+	defer p.Close()
+
+	if out, err := p.Pronounce("barbecued", "eng-us"); err != nil || out != "ˈbɑɹbɪkˌjud" {
+		t.Errorf("Pronounce = %q, %v", out, err)
+	}
+	all, err := p.PronounceBatch([]string{"þjóðvegur", "Reykjavík"}, "<ice>")
+	if err != nil || len(all) != 2 || all[0] != "θjouðvɛːɣʏrt" || all[1] != "reiːcaviːcɪ" {
+		t.Errorf("PronounceBatch = %q, %v", all, err)
+	}
+	if none, err := p.PronounceBatch(nil, "ice"); err != nil || len(none) != 0 {
+		t.Errorf("PronounceBatch(nil) = %q, %v", none, err)
+	}
+	_, err = p.Pronounce("barbecued", "")
+	wantCode(t, err, ErrInvalidConfig)
+
+	_, err = NewPronouncer("flan-t5-base", WithQuiet(true))
+	wantCode(t, err, ErrInvalidConfig)
+}
+
+func TestIndexSync(t *testing.T) {
+	if _indexerSyncSym == 0 {
+		t.Skip("this Kjarni library has no kjarni_indexer_sync")
+	}
+	docs := t.TempDir()
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(docs, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("cats.txt", "Cats are small carnivorous mammals that purr and chase mice.")
+	write("rust.md", "Rust is a systems programming language focused on memory safety.")
+	write("bread.txt", "Sourdough bread is leavened with a starter of wild yeast.")
+	index := filepath.Join(t.TempDir(), "index")
+
+	idx, err := NewIndexer(testModel, WithQuiet(true), WithExtensions("txt", "md"))
+	if err != nil {
+		t.Fatalf("NewIndexer: %v", err)
+	}
+	defer idx.Close()
+	sync := func() SyncStats {
+		t.Helper()
+		stats, err := idx.Sync(index, []string{docs})
+		if err != nil {
+			t.Fatalf("Sync: %v", err)
+		}
+		return *stats
+	}
+
+	if got, want := sync(), (SyncStats{FilesAdded: 3, ChunksAdded: 3}); got != want {
+		t.Errorf("first sync = %+v, want %+v", got, want)
+	}
+	if got, want := sync(), (SyncStats{FilesUnchanged: 3}); got != want {
+		t.Errorf("sync with nothing changed = %+v, want %+v", got, want)
+	}
+
+	cats := filepath.Join(docs, "cats.txt")
+	write("cats.txt", "Cats sleep most of the day.")
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(cats, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(docs, "bread.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sync(), (SyncStats{FilesUpdated: 1, FilesRemoved: 1, FilesUnchanged: 1, ChunksAdded: 1}); got != want {
+		t.Errorf("sync after a change and a delete = %+v, want %+v", got, want)
+	}
+
+	s, err := NewSearcher(testModel, "", WithQuiet(true))
+	if err != nil {
+		t.Fatalf("NewSearcher: %v", err)
+	}
+	defer s.Close()
+	if gone, err := s.Search(index, "sourdough", Keyword); err != nil || len(gone) != 0 {
+		t.Errorf("deleted file still found: %v, %v", gone, err)
+	}
+	hits, err := s.Search(index, "cats", Keyword)
+	if err != nil || len(hits) != 1 || hits[0].Text != "Cats sleep most of the day." {
+		t.Errorf("changed file = %v, %v; want only its new text", hits, err)
+	}
 }
 
 func TestImageIndex(t *testing.T) {
