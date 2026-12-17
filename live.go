@@ -14,12 +14,23 @@ import (
 type LiveWord struct {
 	Text  string
 	Start float32
+	// IsFinal tells whether the word is settled. Words that are not come
+	// last in a push and may still change: the next push's replace them.
+	IsFinal bool
+	// Speaker says who said it, with WithSpeakers: numbered from 0 in the
+	// order the session's words first name them. Nil without speakers, when
+	// no one was heard, and on a word not final that the speaker model has
+	// not heard to its end. A word stays not final until it has, about a
+	// second, and its speaker then does not change.
+	Speaker *int
 }
 
 type ffiLiveWord struct {
-	Start float32
-	_     int32 // padding
-	Text  uintptr
+	Start   float32
+	IsFinal bool
+	Speaker int8
+	_       [2]byte // padding
+	Text    uintptr
 }
 
 type ffiLiveWords struct {
@@ -38,9 +49,11 @@ type LiveTranscription struct {
 
 // Live starts transcribing audio as it is recorded, such as from a microphone:
 // push mono samples at sampleRate as they arrive and get back the words they
-// complete, about half a second behind the speech. It needs a streaming Kyutai
-// model, such as "kyutai-stt-1b-en-fr" or a local Kyutai folder via
-// WithModelPath; Whisper and Qwen3-ASR return an error.
+// complete. A Kyutai model, such as "kyutai-stt-1b-en-fr", gives each word
+// once, final, about half a second behind the speech. Whisper and Qwen3-ASR
+// give words tentative first and final a second or more later: a push returns
+// the newly final words, then the tentative ones, which replace the previous
+// push's.
 //
 // The session keeps the model loaded, so the transcriber may be closed first.
 func (t *Transcriber) Live(sampleRate int) (*LiveTranscription, error) {
@@ -125,7 +138,11 @@ func takeLiveWords(raw ffiLiveWords) []LiveWord {
 	if raw.Len > 0 {
 		words := unsafe.Slice((*ffiLiveWord)(unsafe.Pointer(raw.Words)), raw.Len)
 		for i, w := range words {
-			out[i] = LiveWord{Text: goString(w.Text), Start: w.Start}
+			out[i] = LiveWord{Text: goString(w.Text), Start: w.Start, IsFinal: w.IsFinal}
+			if w.Speaker >= 0 {
+				speaker := int(w.Speaker)
+				out[i].Speaker = &speaker
+			}
 		}
 	}
 	return out
