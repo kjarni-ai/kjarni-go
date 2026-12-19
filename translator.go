@@ -4,8 +4,6 @@ import (
 	"errors"
 	"sync"
 	"unsafe"
-
-	"github.com/ebitengine/purego"
 )
 
 type ffiTranslatorConfig struct {
@@ -58,9 +56,9 @@ func NewTranslator(model string, opts ...Option) (*Translator, error) {
 		ModelPath: modelPath,
 	}
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(_translatorNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
+	r1, ffiErr := ffiCall(_translatorNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return &Translator{handle: handle}, nil
 }
@@ -87,9 +85,9 @@ func (t *Translator) TranslateBetween(text, from, to string) (string, error) {
 	toPtr, keepTo := cStringOrNull(to)
 	defer keepTo()
 	var out uintptr
-	r1, _, _ := purego.SyscallN(_translatorTranslateSym, t.handle, textPtr, fromPtr, toPtr, uintptr(unsafe.Pointer(&out)))
+	r1, ffiErr := ffiCall(_translatorTranslateSym, t.handle, textPtr, fromPtr, toPtr, uintptr(unsafe.Pointer(&out)))
 	if code := int32(r1); code != 0 {
-		return "", lastError(code)
+		return "", ffiErr
 	}
 	return takeString(out), nil
 }

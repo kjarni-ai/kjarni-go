@@ -40,9 +40,9 @@ func IsModelDownloaded(name string) (bool, error) {
 	namePtr, keep := cString(name)
 	defer keep()
 	var out int32
-	r1, _, _ := purego.SyscallN(_modelIsDownloadedSym, namePtr, uintptr(unsafe.Pointer(&out)))
+	r1, ffiErr := ffiCall(_modelIsDownloadedSym, namePtr, uintptr(unsafe.Pointer(&out)))
 	if code := int32(r1); code != 0 {
-		return false, lastError(code)
+		return false, ffiErr
 	}
 	return out != 0, nil
 }
@@ -55,8 +55,8 @@ func callModels(sym uintptr, args ...uintptr) error {
 	if sym == 0 {
 		return errNoModelCache
 	}
-	if code := int32(callSym(sym, args...)); code != 0 {
-		return lastError(code)
+	if _, err := ffiCall(sym, args...); err != nil {
+		return err
 	}
 	return nil
 }
@@ -180,9 +180,9 @@ func ModelDownloadBytes(name string) (uint64, error) {
 	namePtr, keep := cString(name)
 	defer keep()
 	var out uint64
-	r1, _, _ := purego.SyscallN(_modelDownloadBytesSym, namePtr, uintptr(unsafe.Pointer(&out)))
+	r1, ffiErr := ffiCall(_modelDownloadBytesSym, namePtr, uintptr(unsafe.Pointer(&out)))
 	if code := int32(r1); code != 0 {
-		return 0, lastError(code)
+		return 0, ffiErr
 	}
 	return out, nil
 }
@@ -224,7 +224,7 @@ func DownloadModel(ctx context.Context, name string, onProgress func(DownloadPro
 	if onProgress != nil {
 		cb, userData, release = registerDownload(state)
 	}
-	r1, _, _ := purego.SyscallN(_modelDownloadSym, namePtr, cb, userData, token)
+	r1, ffiErr := ffiCall(_modelDownloadSym, namePtr, cb, userData, token)
 	runtime.KeepAlive(state)
 	release()
 	close(stop)
@@ -238,7 +238,7 @@ func DownloadModel(ctx context.Context, name string, onProgress func(DownloadPro
 		return ctx.Err()
 	}
 	if code != 0 {
-		return lastError(code)
+		return ffiErr
 	}
 	return nil
 }

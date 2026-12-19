@@ -69,9 +69,9 @@ func (t *Transcriber) Live(sampleRate int) (*LiveTranscription, error) {
 		return nil, errors.New("this build of the kjarni library has no live transcription; update it")
 	}
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(_transcriberLiveSym, t.handle, uintptr(sampleRate), uintptr(unsafe.Pointer(&handle)))
+	r1, ffiErr := ffiCall(_transcriberLiveSym, t.handle, uintptr(sampleRate), uintptr(unsafe.Pointer(&handle)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	l := &LiveTranscription{handle: handle}
 	runtime.SetFinalizer(l, (*LiveTranscription).Close)
@@ -91,11 +91,11 @@ func (l *LiveTranscription) Push(samples []float32) ([]LiveWord, error) {
 		data = uintptr(unsafe.Pointer(&samples[0]))
 	}
 	var raw ffiLiveWords
-	r1, _, _ := purego.SyscallN(_livePushSym, l.handle, data, uintptr(len(samples)), uintptr(unsafe.Pointer(&raw)))
+	r1, ffiErr := ffiCall(_livePushSym, l.handle, data, uintptr(len(samples)), uintptr(unsafe.Pointer(&raw)))
 	runtime.KeepAlive(samples)
 	words := takeLiveWords(raw)
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return words, nil
 }
@@ -109,10 +109,10 @@ func (l *LiveTranscription) Finish() ([]LiveWord, error) {
 		return nil, errors.New("live transcription is closed")
 	}
 	var raw ffiLiveWords
-	r1, _, _ := purego.SyscallN(_liveFinishSym, l.handle, uintptr(unsafe.Pointer(&raw)))
+	r1, ffiErr := ffiCall(_liveFinishSym, l.handle, uintptr(unsafe.Pointer(&raw)))
 	words := takeLiveWords(raw)
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return words, nil
 }

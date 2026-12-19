@@ -7,7 +7,6 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
 )
 
 // Embedder encodes text into vector embeddings for similarity and search.
@@ -46,7 +45,7 @@ func NewEmbedder(model string, opts ...Option) (*Embedder, error) {
 	config.Quiet = boolToInt(o.quiet)
 
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_embedderNewSym,
 		uintptr(unsafe.Pointer(&config)),
 		uintptr(unsafe.Pointer(&handle)),
@@ -54,7 +53,7 @@ func NewEmbedder(model string, opts ...Option) (*Embedder, error) {
 
 	code := int32(r1)
 	if code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 
 	return &Embedder{handle: handle}, nil
@@ -73,7 +72,7 @@ func (e *Embedder) Encode(text string) ([]float32, error) {
 	defer keepText()
 
 	var result ffiFloatArray
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_embedderEncodeSym,
 		e.handle,
 		textPtr,
@@ -82,7 +81,7 @@ func (e *Embedder) Encode(text string) ([]float32, error) {
 
 	code := int32(r1)
 	if code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 
 	vec := floatArrayToSlice(result)
@@ -116,7 +115,7 @@ func (e *Embedder) EncodeBatch(texts []string) ([][]float32, error) {
 	}()
 
 	var result ffiFloat2DArray
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_embedderEncodeBatchSym,
 		e.handle,
 		uintptr(unsafe.Pointer(&cStrs[0])),
@@ -126,7 +125,7 @@ func (e *Embedder) EncodeBatch(texts []string) ([][]float32, error) {
 
 	code := int32(r1)
 	if code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 
 	vecs := float2DArrayToSlice(result)
@@ -149,7 +148,7 @@ func (e *Embedder) Similarity(a, b string) (float32, error) {
 	defer keepB()
 
 	var result float32
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_embedderSimilaritySym,
 		e.handle,
 		aPtr,
@@ -159,7 +158,7 @@ func (e *Embedder) Similarity(a, b string) (float32, error) {
 
 	code := int32(r1)
 	if code != 0 {
-		return 0, lastError(code)
+		return 0, ffiErr
 	}
 
 	return result, nil

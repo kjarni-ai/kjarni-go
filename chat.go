@@ -42,7 +42,30 @@ type GenerationConfig struct {
 	// Seed seeds the sampler, so the same seed, prompt, model and device give
 	// the same tokens. Nil draws a fresh seed for every reply.
 	Seed *int64
+	// Output holds the reply to a format: JSONOutput, JSONSchemaOutput or
+	// LarkOutput. Nil leaves it free.
+	Output *OutputFormat
 }
+
+// OutputFormat is what a reply is held to; tokens that cannot continue it are
+// never chosen. A model that reasons in a <think> block first does so freely,
+// and the reply is held from where the block closes; a Lark grammar applies
+// from the start. The reply can still be cut short by MaxNewTokens.
+type OutputFormat struct {
+	kind int32
+	spec string
+}
+
+// JSONOutput holds the reply to any JSON object.
+func JSONOutput() *OutputFormat { return &OutputFormat{kind: 1} }
+
+// JSONSchemaOutput holds the reply to JSON valid under a JSON Schema, given as
+// JSON text. Generating with an invalid schema returns an error saying why.
+func JSONSchemaOutput(schema string) *OutputFormat { return &OutputFormat{kind: 2, spec: schema} }
+
+// LarkOutput holds the reply to a grammar in llguidance's Lark dialect, such
+// as `start: "yes" | "no"`.
+func LarkOutput(grammar string) *OutputFormat { return &OutputFormat{kind: 3, spec: grammar} }
 
 // DefaultGenerationConfig keeps every model default.
 func DefaultGenerationConfig() GenerationConfig {
@@ -111,6 +134,9 @@ type ffiGenerationConfig struct {
 	MaxNewTokens    int32
 	DoSample        int32
 	Seed            int64
+	OutputFormat    int32
+	_               int32 // padding
+	OutputSpec      uintptr
 }
 
 // ChatOption configures NewChat.
@@ -125,6 +151,8 @@ type chatOptions struct {
 	cpuMoE       bool
 	nCPUMoE      int
 	cpuEmbeddings bool
+	fallback      bool
+	freeMemory    uint64
 	cacheDir     string
 	modelPath    string
 }
@@ -159,6 +187,19 @@ func WithCPUMoE(cpuMoE bool) ChatOption {
 func WithNCPUMoE(layers int) ChatOption {
 	return func(o *chatOptions) {
 		o.nCPUMoE = layers
+	}
+}
+
+// WithGPUFallback lets a chat on the GPU fall back when the model would not fit
+// in free VRAM: its GGUF on the GPU, and if that would not fit either, the CPU.
+// freeMemory is free VRAM in bytes to decide by; 0 asks nvidia-smi, and when
+// neither is known the model loads as asked. A build named in the model name
+// ("-full", "-gguf") is kept and only the device changes. WeightsName, OnGpu
+// and FallbackReason say what was chosen.
+func WithGPUFallback(freeMemory uint64) ChatOption {
+	return func(o *chatOptions) {
+		o.fallback = true
+		o.freeMemory = freeMemory
 	}
 }
 
@@ -254,15 +295,23 @@ func NewChat(model string, opts ...interface{}) (*Chat, error) {
 	}
 
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(
-		_chatNewSym,
-		uintptr(unsafe.Pointer(&config)),
-		uintptr(unsafe.Pointer(&handle)),
-	)
-
-	code := int32(r1)
-	if code != 0 {
-		return nil, lastError(code)
+	var err error
+	if co.fallback {
+		_, err = ffiCall(
+			_chatNewFittedSym,
+			uintptr(unsafe.Pointer(&config)),
+			uintptr(co.freeMemory),
+			uintptr(unsafe.Pointer(&handle)),
+		)
+	} else {
+		_, err = ffiCall(
+			_chatNewSym,
+			uintptr(unsafe.Pointer(&config)),
+			uintptr(unsafe.Pointer(&handle)),
+		)
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	return &Chat{handle: handle}, nil
@@ -285,15 +334,12 @@ func (c *Chat) SendWithConfig(message string, config *GenerationConfig) (string,
 	msgPtr, keepMsg := cString(message)
 	defer keepMsg()
 
-	var configPtr uintptr
-	var ffiConfig ffiGenerationConfig
-	if config != nil {
-		ffiConfig = toFFIGenConfig(*config)
-		configPtr = uintptr(unsafe.Pointer(&ffiConfig))
-	}
+	ffiConfig, keepConfig := toFFIGenConfig(config)
+	defer keepConfig()
+	configPtr := uintptr(unsafe.Pointer(ffiConfig))
 
 	var resultPtr uintptr
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_chatSendSym,
 		c.handle,
 		msgPtr,
@@ -303,7 +349,7 @@ func (c *Chat) SendWithConfig(message string, config *GenerationConfig) (string,
 
 	code := int32(r1)
 	if code != 0 {
-		return "", lastError(code)
+		return "", ffiErr
 	}
 
 	if resultPtr == 0 {
@@ -333,17 +379,14 @@ func (c *Chat) StreamWithConfig(message string, config *GenerationConfig, onToke
 	msgPtr, keepMsg := cString(message)
 	defer keepMsg()
 
-	var configPtr uintptr
-	var ffiConfig ffiGenerationConfig
-	if config != nil {
-		ffiConfig = toFFIGenConfig(*config)
-		configPtr = uintptr(unsafe.Pointer(&ffiConfig))
-	}
+	ffiConfig, keepConfig := toFFIGenConfig(config)
+	defer keepConfig()
+	configPtr := uintptr(unsafe.Pointer(ffiConfig))
 
 	cb, userData, release := registerStream(onToken)
 	defer release()
 
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_chatStreamSym,
 		c.handle,
 		msgPtr,
@@ -355,7 +398,7 @@ func (c *Chat) StreamWithConfig(message string, config *GenerationConfig, onToke
 
 	code := int32(r1)
 	if code != 0 {
-		return lastError(code)
+		return ffiErr
 	}
 	return nil
 }
@@ -376,6 +419,61 @@ func (c *Chat) ModelName() string {
 	buf := make([]byte, needed+1)
 	purego.SyscallN(_chatModelNameSym, c.handle, uintptr(unsafe.Pointer(&buf[0])), needed+1)
 	return string(buf[:needed])
+}
+
+// WeightsName is the name that loads exactly the weights this chat runs, such
+// as "qwen3.5-4b-gguf" or "qwen3.5-4b-full"; for a model loaded by path, its
+// folder or file name.
+func (c *Chat) WeightsName() string {
+	return c.text(_chatWeightsNameSym)
+}
+
+// WeightsPrecision is the precision of the weights on disk: a GGUF's
+// quantisation, such as "Q4_K_M", or the original weights' type, such as
+// "BF16"; empty when unknown.
+func (c *Chat) WeightsPrecision() string {
+	return c.text(_chatWeightsPrecisionSym)
+}
+
+// IsGguf says whether this chat runs a GGUF rather than the original weights.
+func (c *Chat) IsGguf() bool {
+	return c.flag(_chatWeightsIsGgufSym)
+}
+
+// FallbackReason says why this chat runs other weights or another device than
+// asked for, when it was made WithGPUFallback and fell back; empty otherwise.
+func (c *Chat) FallbackReason() string {
+	return c.text(_chatFallbackReasonSym)
+}
+
+// OnGpu says whether this chat runs on the GPU.
+func (c *Chat) OnGpu() bool {
+	return c.flag(_chatOnGpuSym)
+}
+
+func (c *Chat) text(sym uintptr) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return ""
+	}
+	needed, _, _ := purego.SyscallN(sym, c.handle, 0, 0)
+	if needed == 0 {
+		return ""
+	}
+	buf := make([]byte, needed+1)
+	purego.SyscallN(sym, c.handle, uintptr(unsafe.Pointer(&buf[0])), needed+1)
+	return string(buf[:needed])
+}
+
+func (c *Chat) flag(sym uintptr) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
+	r, _, _ := purego.SyscallN(sym, c.handle)
+	return int32(r) != 0
 }
 
 // returns the model's context window size
@@ -404,9 +502,9 @@ func (c *Chat) CountTokens(text string) (int, error) {
 	textPtr, keepText := cString(text)
 	defer keepText()
 	var count uintptr
-	r1, _, _ := purego.SyscallN(_chatCountTokensSym, c.handle, textPtr, uintptr(unsafe.Pointer(&count)))
+	r1, ffiErr := ffiCall(_chatCountTokensSym, c.handle, textPtr, uintptr(unsafe.Pointer(&count)))
 	if code := int32(r1); code != 0 {
-		return 0, lastError(code)
+		return 0, ffiErr
 	}
 	return int(count), nil
 }
@@ -421,7 +519,7 @@ func (c *Chat) Conversation() (*ChatConversation, error) {
 	}
 
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_chatConversationNewSym,
 		c.handle,
 		uintptr(unsafe.Pointer(&handle)),
@@ -429,7 +527,7 @@ func (c *Chat) Conversation() (*ChatConversation, error) {
 
 	code := int32(r1)
 	if code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 
 	return &ChatConversation{handle: handle, chat: c}, nil
@@ -476,15 +574,12 @@ func (cc *ChatConversation) SendWithConfig(message string, config *GenerationCon
 	msgPtr, keepMsg := cString(message)
 	defer keepMsg()
 
-	var configPtr uintptr
-	var ffiConfig ffiGenerationConfig
-	if config != nil {
-		ffiConfig = toFFIGenConfig(*config)
-		configPtr = uintptr(unsafe.Pointer(&ffiConfig))
-	}
+	ffiConfig, keepConfig := toFFIGenConfig(config)
+	defer keepConfig()
+	configPtr := uintptr(unsafe.Pointer(ffiConfig))
 
 	var resultPtr uintptr
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_chatConversationSendSym,
 		cc.handle,
 		msgPtr,
@@ -494,7 +589,7 @@ func (cc *ChatConversation) SendWithConfig(message string, config *GenerationCon
 
 	code := int32(r1)
 	if code != 0 {
-		return "", lastError(code)
+		return "", ffiErr
 	}
 
 	if resultPtr == 0 {
@@ -520,7 +615,7 @@ func (cc *ChatConversation) Stream(message string, onToken func(token string) bo
 	cb, userData, release := registerStream(onToken)
 	defer release()
 
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_chatConversationStreamSym,
 		cc.handle,
 		msgPtr,
@@ -532,7 +627,7 @@ func (cc *ChatConversation) Stream(message string, onToken func(token string) bo
 
 	code := int32(r1)
 	if code != 0 {
-		return lastError(code)
+		return ffiErr
 	}
 	return nil
 }
@@ -576,8 +671,13 @@ func (cc *ChatConversation) Close() error {
 	return nil
 }
 
-func toFFIGenConfig(config GenerationConfig) ffiGenerationConfig {
-	return ffiGenerationConfig{
+// toFFIGenConfig is config as the C API takes it, nil for nil. Call keep once
+// the native call has returned.
+func toFFIGenConfig(config *GenerationConfig) (c *ffiGenerationConfig, keep func()) {
+	if config == nil {
+		return nil, func() {}
+	}
+	c = &ffiGenerationConfig{
 		Temperature:     config.Temperature,
 		TopK:            config.TopK,
 		TopP:            config.TopP,
@@ -586,6 +686,17 @@ func toFFIGenConfig(config GenerationConfig) ffiGenerationConfig {
 		MaxNewTokens:    config.MaxNewTokens,
 		DoSample:        config.DoSample,
 		Seed:            ffiSeed(config.Seed),
+	}
+	keepSpec := func() {}
+	if config.Output != nil {
+		c.OutputFormat = config.Output.kind
+		if config.Output.kind != 1 {
+			c.OutputSpec, keepSpec = cString(config.Output.spec)
+		}
+	}
+	return c, func() {
+		keepSpec()
+		runtime.KeepAlive(c)
 	}
 }
 
@@ -644,18 +755,15 @@ func (c *Chat) SendWithHistory(turns []ChatTurn, message string, config *Generat
 	defer keepHistory()
 	msgPtr, keepMsg := cString(message)
 	defer keepMsg()
-	var configPtr uintptr
-	var ffiConfig ffiGenerationConfig
-	if config != nil {
-		ffiConfig = toFFIGenConfig(*config)
-		configPtr = uintptr(unsafe.Pointer(&ffiConfig))
-	}
+	ffiConfig, keepConfig := toFFIGenConfig(config)
+	defer keepConfig()
+	configPtr := uintptr(unsafe.Pointer(ffiConfig))
 
 	var resultPtr uintptr
-	r1, _, _ := purego.SyscallN(_chatSendWithHistorySym, c.handle, roles, contents, uintptr(len(turns)),
+	r1, ffiErr := ffiCall(_chatSendWithHistorySym, c.handle, roles, contents, uintptr(len(turns)),
 		msgPtr, configPtr, uintptr(unsafe.Pointer(&resultPtr)))
 	if code := int32(r1); code != 0 {
-		return "", lastError(code)
+		return "", ffiErr
 	}
 	return takeString(resultPtr), nil
 }
@@ -673,19 +781,16 @@ func (c *Chat) StreamWithHistory(turns []ChatTurn, message string, config *Gener
 	defer keepHistory()
 	msgPtr, keepMsg := cString(message)
 	defer keepMsg()
-	var configPtr uintptr
-	var ffiConfig ffiGenerationConfig
-	if config != nil {
-		ffiConfig = toFFIGenConfig(*config)
-		configPtr = uintptr(unsafe.Pointer(&ffiConfig))
-	}
+	ffiConfig, keepConfig := toFFIGenConfig(config)
+	defer keepConfig()
+	configPtr := uintptr(unsafe.Pointer(ffiConfig))
 	cb, userData, release := registerStream(onToken)
 	defer release()
 
-	r1, _, _ := purego.SyscallN(_chatStreamWithHistorySym, c.handle, roles, contents, uintptr(len(turns)),
+	r1, ffiErr := ffiCall(_chatStreamWithHistorySym, c.handle, roles, contents, uintptr(len(turns)),
 		msgPtr, configPtr, cb, userData, 0)
 	if code := int32(r1); code != 0 {
-		return lastError(code)
+		return ffiErr
 	}
 	return nil
 }

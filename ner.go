@@ -95,9 +95,9 @@ func NewEntityRecognizer(model string, aggregation Aggregation, opts ...Option) 
 	}
 
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(_nerNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
+	r1, ffiErr := ffiCall(_nerNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return &EntityRecognizer{handle: handle}, nil
 }
@@ -114,9 +114,9 @@ func (r *EntityRecognizer) Recognize(text string) ([]Entity, error) {
 	defer keepText()
 
 	var list ffiEntities
-	r1, _, _ := purego.SyscallN(_nerRecognizeSym, r.handle, textPtr, uintptr(unsafe.Pointer(&list)))
+	r1, ffiErr := ffiCall(_nerRecognizeSym, r.handle, textPtr, uintptr(unsafe.Pointer(&list)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	defer callWithStruct(_entitiesFreeSym, unsafe.Pointer(&list), unsafe.Sizeof(list))
 

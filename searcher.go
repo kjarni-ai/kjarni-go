@@ -6,7 +6,6 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
 )
 
 // SearchMode determines the search strategy.
@@ -136,7 +135,7 @@ func NewSearcher(model string, rerankerModel string, opts ...Option) (*Searcher,
 	config.Quiet = boolToInt(o.quiet)
 
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_searcherNewSym,
 		uintptr(unsafe.Pointer(&config)),
 		uintptr(unsafe.Pointer(&handle)),
@@ -144,7 +143,7 @@ func NewSearcher(model string, rerankerModel string, opts ...Option) (*Searcher,
 
 	code := int32(r1)
 	if code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 
 	return &Searcher{handle: handle}, nil
@@ -207,7 +206,7 @@ func (s *Searcher) SearchWithOptions(indexPath string, query string, mode Search
 	searchOpts.FilterJSON = filterPtr
 
 	var results ffiSearchResults
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_searcherSearchWithOptionsSym,
 		s.handle,
 		pathPtr,
@@ -218,7 +217,7 @@ func (s *Searcher) SearchWithOptions(indexPath string, query string, mode Search
 
 	code := int32(r1)
 	if code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 
 	defer freeSearchResults(results)

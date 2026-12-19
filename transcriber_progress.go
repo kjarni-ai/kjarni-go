@@ -51,10 +51,9 @@ func (t *Transcriber) TranscribeFileContext(ctx context.Context, path string, on
 	}
 	pathPtr, keepPath := cString(path)
 	defer keepPath()
-	return t.controlled(ctx, onProgress, func(cb, userData, token uintptr, raw *ffiTranscription) uintptr {
-		r1, _, _ := purego.SyscallN(_transcriberTranscribeFileWithSym, t.handle, pathPtr, cb, userData, token,
+	return t.controlled(ctx, onProgress, func(cb, userData, token uintptr, raw *ffiTranscription) (uintptr, error) {
+		return ffiCall(_transcriberTranscribeFileWithSym, t.handle, pathPtr, cb, userData, token,
 			uintptr(unsafe.Pointer(raw)))
-		return r1
 	})
 }
 
@@ -71,10 +70,9 @@ func (t *Transcriber) TranscribeContext(ctx context.Context, samples []float32, 
 	if len(samples) > 0 {
 		data = uintptr(unsafe.Pointer(&samples[0]))
 	}
-	result, err := t.controlled(ctx, onProgress, func(cb, userData, token uintptr, raw *ffiTranscription) uintptr {
-		r1, _, _ := purego.SyscallN(_transcriberTranscribePCMWithSym, t.handle, data, uintptr(len(samples)),
+	result, err := t.controlled(ctx, onProgress, func(cb, userData, token uintptr, raw *ffiTranscription) (uintptr, error) {
+		return ffiCall(_transcriberTranscribePCMWithSym, t.handle, data, uintptr(len(samples)),
 			uintptr(sampleRate), cb, userData, token, uintptr(unsafe.Pointer(raw)))
-		return r1
 	})
 	runtime.KeepAlive(samples)
 	return result, err
@@ -85,7 +83,7 @@ func (t *Transcriber) TranscribeContext(ctx context.Context, samples []float32, 
 func (t *Transcriber) controlled(
 	ctx context.Context,
 	onProgress func(TranscriptionProgress),
-	call func(cb, userData, token uintptr, raw *ffiTranscription) uintptr,
+	call func(cb, userData, token uintptr, raw *ffiTranscription) (uintptr, error),
 ) (*Transcript, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -95,8 +93,7 @@ func (t *Transcriber) controlled(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	r1, _, _ := purego.SyscallN(_cancelTokenNewSym)
-	token := r1
+	token, _, _ := purego.SyscallN(_cancelTokenNewSym)
 	defer purego.SyscallN(_cancelTokenFreeSym, token)
 
 	stop := make(chan struct{})
@@ -117,7 +114,8 @@ func (t *Transcriber) controlled(
 		cb, userData, release = registerProgress(state)
 	}
 	var raw ffiTranscription
-	code := int32(call(cb, userData, token, &raw))
+	r1, ffiErr := call(cb, userData, token, &raw)
+	code := int32(r1)
 	release()
 	close(stop)
 	<-watching
@@ -132,7 +130,7 @@ func (t *Transcriber) controlled(
 	}
 	if code != 0 {
 		callWithStruct(_transcriptionFreeSym, unsafe.Pointer(&raw), unsafe.Sizeof(raw))
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return takeTranscription(raw), nil
 }

@@ -70,10 +70,10 @@ func AudioDevices(source AudioSource) ([]AudioDevice, error) {
 		return nil, errNoCapture
 	}
 	var raw ffiAudioDevices
-	r1, _, _ := purego.SyscallN(_audioDevicesSym, uintptr(source), uintptr(unsafe.Pointer(&raw)))
+	r1, ffiErr := ffiCall(_audioDevicesSym, uintptr(source), uintptr(unsafe.Pointer(&raw)))
 	defer callWithStruct(_audioDevicesFreeSym, unsafe.Pointer(&raw), unsafe.Sizeof(raw))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	out := make([]AudioDevice, raw.Len)
 	if raw.Len > 0 {
@@ -132,10 +132,10 @@ func NewCapture(config CaptureConfig) (*Capture, error) {
 		WavPath:    wav,
 	}
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(_captureOpenSym, uintptr(unsafe.Pointer(&raw)), uintptr(unsafe.Pointer(&handle)))
+	r1, ffiErr := ffiCall(_captureOpenSym, uintptr(unsafe.Pointer(&raw)), uintptr(unsafe.Pointer(&handle)))
 	runtime.KeepAlive(&raw)
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	c := &Capture{handle: handle}
 	runtime.SetFinalizer(c, (*Capture).Close)
@@ -184,7 +184,7 @@ func (c *Capture) Read(buf []float32, timeout time.Duration) (int, error) {
 		ms = 0
 	}
 	var n uintptr
-	r1, _, _ := purego.SyscallN(_captureReadSym, c.handle, uintptr(unsafe.Pointer(&buf[0])),
+	r1, ffiErr := ffiCall(_captureReadSym, c.handle, uintptr(unsafe.Pointer(&buf[0])),
 		uintptr(len(buf)), uintptr(uint32(min(ms, int64(^uint32(0))))), uintptr(unsafe.Pointer(&n)))
 	runtime.KeepAlive(buf)
 	switch ErrorCode(int32(r1)) {
@@ -195,7 +195,7 @@ func (c *Capture) Read(buf []float32, timeout time.Duration) (int, error) {
 	case ErrStreamEnded:
 		return 0, io.EOF
 	default:
-		return 0, lastError(int32(r1))
+		return 0, ffiErr
 	}
 }
 
@@ -207,9 +207,9 @@ func (c *Capture) Stop() error {
 	if c.closed {
 		return errors.New("capture is closed")
 	}
-	r1, _, _ := purego.SyscallN(_captureStopSym, c.handle)
+	r1, ffiErr := ffiCall(_captureStopSym, c.handle)
 	if code := int32(r1); code != 0 {
-		return lastError(code)
+		return ffiErr
 	}
 	return nil
 }

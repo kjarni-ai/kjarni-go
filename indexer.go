@@ -6,7 +6,6 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
 )
 
 // IndexStats holds statistics from an indexing operation.
@@ -113,7 +112,7 @@ func NewIndexer(model string, opts ...Option) (*Indexer, error) {
 	config.Quiet = boolToInt(o.quiet)
 
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_indexerNewSym,
 		uintptr(unsafe.Pointer(&config)),
 		uintptr(unsafe.Pointer(&handle)),
@@ -121,7 +120,7 @@ func NewIndexer(model string, opts ...Option) (*Indexer, error) {
 
 	code := int32(r1)
 	if code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 
 	return &Indexer{handle: handle}, nil
@@ -159,10 +158,10 @@ func (idx *Indexer) Add(indexPath string, inputs []string) (int, error) {
 	defer keepInputs()
 
 	var added uintptr
-	r1, _, _ := purego.SyscallN(_indexerAddSym, idx.handle, pathPtr, inputsPtr, uintptr(len(inputs)),
+	r1, ffiErr := ffiCall(_indexerAddSym, idx.handle, pathPtr, inputsPtr, uintptr(len(inputs)),
 		uintptr(unsafe.Pointer(&added)))
 	if code := int32(r1); code != 0 {
-		return 0, lastError(code)
+		return 0, ffiErr
 	}
 	return int(added), nil
 }
@@ -191,10 +190,10 @@ func (idx *Indexer) Sync(indexPath string, inputs []string) (*SyncStats, error) 
 
 	var stats ffiSyncStats
 	// No progress callback and no cancel token.
-	r1, _, _ := purego.SyscallN(_indexerSyncSym, idx.handle, pathPtr, inputsPtr, uintptr(len(inputs)),
+	r1, ffiErr := ffiCall(_indexerSyncSym, idx.handle, pathPtr, inputsPtr, uintptr(len(inputs)),
 		0, 0, 0, uintptr(unsafe.Pointer(&stats)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return &SyncStats{
 		FilesAdded:     int(stats.FilesAdded),
@@ -232,7 +231,7 @@ func (idx *Indexer) create(indexPath string, inputs []string, force bool) (*Inde
 	}()
 
 	var stats ffiIndexStats
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_indexerCreateSym,
 		idx.handle,
 		pathPtr,
@@ -244,7 +243,7 @@ func (idx *Indexer) create(indexPath string, inputs []string, force bool) (*Inde
 
 	code := int32(r1)
 	if code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 
 	return &IndexStats{
@@ -275,10 +274,10 @@ func RemoveFromIndex(indexPath string, paths []string) (int, error) {
 	defer keepPaths()
 
 	var removed uintptr
-	r1, _, _ := purego.SyscallN(_indexRemoveSym, pathPtr, pathsPtr, uintptr(len(paths)),
+	r1, ffiErr := ffiCall(_indexRemoveSym, pathPtr, pathsPtr, uintptr(len(paths)),
 		uintptr(unsafe.Pointer(&removed)))
 	if code := int32(r1); code != 0 {
-		return 0, lastError(code)
+		return 0, ffiErr
 	}
 	return int(removed), nil
 }

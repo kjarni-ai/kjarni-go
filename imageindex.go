@@ -59,9 +59,9 @@ func NewImageIndex(modelDir string) (*ImageIndex, error) {
 	dirPtr, keepDir := cStringOrNull(modelDir)
 	defer keepDir()
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(_imageIndexNewSym, dirPtr, uintptr(unsafe.Pointer(&handle)))
+	r1, ffiErr := ffiCall(_imageIndexNewSym, dirPtr, uintptr(unsafe.Pointer(&handle)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return &ImageIndex{handle: handle}, nil
 }
@@ -82,9 +82,9 @@ func (x *ImageIndex) Add(path string) error {
 	}
 	pathPtr, keep := cString(path)
 	defer keep()
-	r1, _, _ := purego.SyscallN(_imageIndexAddSym, x.handle, pathPtr)
+	r1, ffiErr := ffiCall(_imageIndexAddSym, x.handle, pathPtr)
 	if code := int32(r1); code != 0 {
-		return lastError(code)
+		return ffiErr
 	}
 	return nil
 }
@@ -99,9 +99,9 @@ func (x *ImageIndex) AddDirectory(dir string) (ScanReport, error) {
 	dirPtr, keep := cString(dir)
 	defer keep()
 	var report ffiScanReport
-	r1, _, _ := purego.SyscallN(_imageIndexAddDirectorySym, x.handle, dirPtr, uintptr(unsafe.Pointer(&report)))
+	r1, ffiErr := ffiCall(_imageIndexAddDirectorySym, x.handle, dirPtr, uintptr(unsafe.Pointer(&report)))
 	if code := int32(r1); code != 0 {
-		return ScanReport{}, lastError(code)
+		return ScanReport{}, ffiErr
 	}
 	return ScanReport{Added: int(report.Added), Skipped: int(report.Skipped)}, nil
 }
@@ -119,9 +119,9 @@ func (x *ImageIndex) Search(query string, topK int) ([]ImageHit, error) {
 	queryPtr, keep := cString(query)
 	defer keep()
 	var results ffiImageResults
-	r1, _, _ := purego.SyscallN(_imageIndexSearchSym, x.handle, queryPtr, uintptr(topK), uintptr(unsafe.Pointer(&results)))
+	r1, ffiErr := ffiCall(_imageIndexSearchSym, x.handle, queryPtr, uintptr(topK), uintptr(unsafe.Pointer(&results)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	defer callWithStruct(_imageResultsFreeSym, unsafe.Pointer(&results), unsafe.Sizeof(results))
 
@@ -143,9 +143,9 @@ func (x *ImageIndex) Save(path string) error {
 	}
 	pathPtr, keep := cString(path)
 	defer keep()
-	r1, _, _ := purego.SyscallN(_imageIndexSaveSym, x.handle, pathPtr)
+	r1, ffiErr := ffiCall(_imageIndexSaveSym, x.handle, pathPtr)
 	if code := int32(r1); code != 0 {
-		return lastError(code)
+		return ffiErr
 	}
 	return nil
 }
@@ -160,9 +160,9 @@ func (x *ImageIndex) Load(path string) (int, error) {
 	pathPtr, keep := cString(path)
 	defer keep()
 	var count uintptr
-	r1, _, _ := purego.SyscallN(_imageIndexLoadSym, x.handle, pathPtr, uintptr(unsafe.Pointer(&count)))
+	r1, ffiErr := ffiCall(_imageIndexLoadSym, x.handle, pathPtr, uintptr(unsafe.Pointer(&count)))
 	if code := int32(r1); code != 0 {
-		return 0, lastError(code)
+		return 0, ffiErr
 	}
 	return int(count), nil
 }

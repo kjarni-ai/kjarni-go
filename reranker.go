@@ -6,7 +6,6 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
 )
 
 // RerankResult holds a single reranked document with its relevance score.
@@ -46,7 +45,7 @@ func NewReranker(opts ...Option) (*Reranker, error) {
 	config.Quiet = boolToInt(o.quiet)
 
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_rerankerNewSym,
 		uintptr(unsafe.Pointer(&config)),
 		uintptr(unsafe.Pointer(&handle)),
@@ -54,7 +53,7 @@ func NewReranker(opts ...Option) (*Reranker, error) {
 
 	code := int32(r1)
 	if code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 
 	return &Reranker{handle: handle}, nil
@@ -75,7 +74,7 @@ func (r *Reranker) Score(query, document string) (float32, error) {
 	defer keepD()
 
 	var result float32
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_rerankerScoreSym,
 		r.handle,
 		qPtr,
@@ -85,7 +84,7 @@ func (r *Reranker) Score(query, document string) (float32, error) {
 
 	code := int32(r1)
 	if code != 0 {
-		return 0, lastError(code)
+		return 0, ffiErr
 	}
 
 	return result, nil
@@ -119,7 +118,7 @@ func (r *Reranker) Rerank(query string, documents []string) ([]RerankResult, err
 	}()
 
 	var results ffiRerankResults
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_rerankerRerankSym,
 		r.handle,
 		qPtr,
@@ -130,7 +129,7 @@ func (r *Reranker) Rerank(query string, documents []string) ([]RerankResult, err
 
 	code := int32(r1)
 	if code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 
 	defer freeRerankResults(results)
@@ -165,7 +164,7 @@ func (r *Reranker) RerankTopK(query string, documents []string, k int) ([]Rerank
 	}()
 
 	var results ffiRerankResults
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_rerankerRerankTopKSym,
 		r.handle,
 		qPtr,
@@ -177,7 +176,7 @@ func (r *Reranker) RerankTopK(query string, documents []string, k int) ([]Rerank
 
 	code := int32(r1)
 	if code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 
 	defer freeRerankResults(results)

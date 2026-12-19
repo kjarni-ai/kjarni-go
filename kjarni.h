@@ -283,6 +283,16 @@ typedef struct KjarniTranscriber KjarniTranscriber;
 typedef struct KjarniTranslator KjarniTranslator;
 
 /**
+ * Opaque handle to a voice detector.
+ */
+typedef struct KjarniVad KjarniVad;
+
+/**
+ * Opaque handle to a voice detection stream.
+ */
+typedef struct KjarniVadStream KjarniVadStream;
+
+/**
  * Float array returned by FFI functions. Caller must free with kjarni_float_array_free.
  */
 typedef struct KjarniFloatArray {
@@ -449,6 +459,23 @@ typedef struct KjarniGenerationConfig {
    * same tokens. -1 (any negative value) = a fresh seed each generation.
    */
   int64_t seed;
+  /**
+   * What the reply is held to: 0 = nothing, 1 = any JSON object, 2 = JSON
+   * valid under the JSON Schema in output_spec, 3 = the grammar in
+   * output_spec, in llguidance's Lark dialect. Tokens that cannot continue
+   * it are never chosen. A model that reasons in a `<think>` block first
+   * does so freely, and the reply is held from where the block closes; a
+   * grammar applies from the start and says itself what may come first.
+   * The reply can still end early at max_new_tokens.
+   */
+  int32_t output_format;
+  /**
+   * The JSON Schema or the grammar for output_format 2 and 3, as UTF-8. Read
+   * during the call only. An invalid one gives KJARNI_ERROR_CODE_INVALID_CONFIG
+   * with the reason in kjarni_last_error_message, before anything is
+   * generated.
+   */
+  const char *output_spec;
 } KjarniGenerationConfig;
 
 /**
@@ -1269,6 +1296,62 @@ typedef struct KjarniTranslatorConfig {
   const char *model_path;
 } KjarniTranslatorConfig;
 
+/**
+ * Configuration for a voice detector. Start from
+ * [`kjarni_vad_config_default`]: its values are Silero's own.
+ */
+typedef struct KjarniVadConfig {
+  /**
+   * Speech starts where the probability reaches this, from 0 to 1.
+   */
+  float threshold;
+  /**
+   * Speech shorter than this many milliseconds is dropped.
+   */
+  uint32_t min_speech_ms;
+  /**
+   * Speech ends only after this many milliseconds of silence.
+   */
+  uint32_t min_silence_ms;
+  /**
+   * Milliseconds added before and after each segment, without overlapping
+   * the next.
+   */
+  uint32_t speech_pad_ms;
+  /**
+   * Longer speech is split, at its longest pause when it has one. 0 for no
+   * limit.
+   */
+  float max_speech_secs;
+  /**
+   * Non-zero suppresses download progress.
+   */
+  int32_t quiet;
+} KjarniVadConfig;
+
+/**
+ * One stretch of speech, in seconds from the start of the recording.
+ */
+typedef struct KjarniSpeechSegment {
+  float start;
+  float end;
+} KjarniSpeechSegment;
+
+/**
+ * When anyone speaks. Free with [`kjarni_speech_detection_free`].
+ */
+typedef struct KjarniSpeechDetection {
+  /**
+   * In order, not overlapping.
+   */
+  struct KjarniSpeechSegment *segments;
+  uintptr_t len;
+  /**
+   * The recording's length in seconds.
+   */
+  float duration_secs;
+} KjarniSpeechDetection;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -1537,6 +1620,32 @@ enum KjarniErrorCode kjarni_chat_new_with_draft(const struct KjarniChatConfig *c
                                                 struct KjarniChat **out);
 
 /**
+ * `kjarni_chat_new`, allowed to fall back when the model would not fit on
+ * the GPU: its GGUF on the GPU, and if that would not fit either, the CPU.
+ * Decided before loading, from `free_memory` bytes of free VRAM, or with 0
+ * from what `nvidia-smi` reports; when neither is known the model loads as
+ * asked. A build named in the model name (`-full`, `-gguf`) is kept and only
+ * the device changes. `kjarni_chat_weights_name`, `kjarni_chat_on_gpu` and
+ * `kjarni_chat_fallback_reason` say what was chosen and why.
+ *
+ * # Safety
+ * As `kjarni_chat_new`.
+ */
+enum KjarniErrorCode kjarni_chat_new_fitted(const struct KjarniChatConfig *config,
+                                            uint64_t free_memory,
+                                            struct KjarniChat **out);
+
+/**
+ * Why the chat runs other weights or another device than asked for, when it
+ * was made with `kjarni_chat_new_fitted` and fell back; empty otherwise.
+ * Sized and copied as `kjarni_chat_model_name`.
+ *
+ * # Safety
+ * `chat` must be null or a valid handle; `buf` null or `buf_len` writable bytes.
+ */
+uintptr_t kjarni_chat_fallback_reason(const struct KjarniChat *chat, char *buf, uintptr_t buf_len);
+
+/**
  * Free a Chat instance.
  */
 void kjarni_chat_free(struct KjarniChat *chat);
@@ -1660,6 +1769,45 @@ void kjarni_chat_conversation_clear(struct KjarniChatConversation *convo, int32_
  * If `buf` is NULL or `buf_len` is 0, returns the required buffer size.
  */
 uintptr_t kjarni_chat_model_name(const struct KjarniChat *chat, char *buf, uintptr_t buf_len);
+
+/**
+ * The name that loads exactly the weights this chat runs, such as
+ * `qwen3.5-4b-gguf` or `qwen3.5-4b-full`, or the folder or file name of a
+ * model loaded by path. Sized and copied as `kjarni_chat_model_name`.
+ *
+ * # Safety
+ * `chat` must be null or a valid handle; `buf` null or `buf_len` writable bytes.
+ */
+uintptr_t kjarni_chat_weights_name(const struct KjarniChat *chat, char *buf, uintptr_t buf_len);
+
+/**
+ * The precision of the weights this chat runs, on disk: a GGUF's
+ * quantisation, such as `Q4_K_M`, or the original weights' type, such as
+ * `BF16`; empty when unknown. Sized and copied as `kjarni_chat_model_name`.
+ *
+ * # Safety
+ * `chat` must be null or a valid handle; `buf` null or `buf_len` writable bytes.
+ */
+uintptr_t kjarni_chat_weights_precision(const struct KjarniChat *chat,
+                                        char *buf,
+                                        uintptr_t buf_len);
+
+/**
+ * 1 when this chat runs a GGUF, 0 when it runs the original weights or
+ * `chat` is null.
+ *
+ * # Safety
+ * `chat` must be null or a valid handle.
+ */
+int32_t kjarni_chat_weights_is_gguf(const struct KjarniChat *chat);
+
+/**
+ * 1 when this chat runs on the GPU, 0 on the CPU or when `chat` is null.
+ *
+ * # Safety
+ * `chat` must be null or a valid handle.
+ */
+int32_t kjarni_chat_on_gpu(const struct KjarniChat *chat);
 
 /**
  * Get the context window size.
@@ -3370,6 +3518,119 @@ enum KjarniErrorCode kjarni_translator_translate(const struct KjarniTranslator *
                                                  const char *from,
                                                  const char *to,
                                                  char **out);
+
+/**
+ * The default configuration: threshold 0.5, 250 ms minimum speech, 100 ms
+ * minimum silence, 30 ms padding, no length limit.
+ */
+struct KjarniVadConfig kjarni_vad_config_default(void);
+
+/**
+ * Create a voice detector. Downloads Silero VAD (1.2 MB) on first use.
+ *
+ * # Safety
+ *
+ * - `config` must be null (defaults) or point to a valid config.
+ * - `out` must be a valid, writable pointer.
+ */
+enum KjarniErrorCode kjarni_vad_new(const struct KjarniVadConfig *config, struct KjarniVad **out);
+
+/**
+ * Free a voice detector. Streams made from it stay usable.
+ *
+ * # Safety
+ *
+ * `vad` must be null, or a handle from `kjarni_vad_new` not already freed.
+ */
+void kjarni_vad_free(struct KjarniVad *vad);
+
+/**
+ * When anyone speaks in an audio file (WAV, MP3, FLAC, OGG and the other
+ * formats the transcriber reads).
+ *
+ * # Safety
+ *
+ * - `vad` must be a live handle; `path` a nul-terminated string.
+ * - `out` must be a valid, writable pointer. It is written on success and on
+ *   failure; free it with `kjarni_speech_detection_free` either way.
+ */
+enum KjarniErrorCode kjarni_vad_detect_file(const struct KjarniVad *vad,
+                                            const char *path,
+                                            struct KjarniSpeechDetection *out);
+
+/**
+ * When anyone speaks in `len` mono samples at `sample_rate`.
+ *
+ * # Safety
+ *
+ * - `vad` must be a live handle; `samples` must point to `len` floats (or be
+ *   null with `len` 0).
+ * - `out` as for `kjarni_vad_detect_file`.
+ */
+enum KjarniErrorCode kjarni_vad_detect_audio(const struct KjarniVad *vad,
+                                             const float *samples,
+                                             uintptr_t len,
+                                             uint32_t sample_rate,
+                                             struct KjarniSpeechDetection *out);
+
+/**
+ * Free a speech detection's segments.
+ *
+ * # Safety
+ *
+ * `detection` must be one Kjarni wrote and not already freed.
+ */
+void kjarni_speech_detection_free(struct KjarniSpeechDetection detection);
+
+/**
+ * Start a stream of mono audio at `sample_rate`. It shares the detector's
+ * model and outlives it.
+ *
+ * # Safety
+ *
+ * `vad` must be a live handle; `out` a valid, writable pointer.
+ */
+enum KjarniErrorCode kjarni_vad_stream_new(const struct KjarniVad *vad,
+                                           uint32_t sample_rate,
+                                           struct KjarniVadStream **out);
+
+/**
+ * Push `len` samples, any number at a time. `out` gets a probability of
+ * speech for each 32 ms of audio they complete, often none; free it with
+ * `kjarni_float_array_free`.
+ *
+ * # Safety
+ *
+ * - `stream` must be a live handle; `samples` must point to `len` floats
+ *   (or be null with `len` 0).
+ * - `out` must be a valid, writable pointer. It is written on success and on
+ *   failure.
+ */
+enum KjarniErrorCode kjarni_vad_stream_push(struct KjarniVadStream *stream,
+                                            const float *samples,
+                                            uintptr_t len,
+                                            struct KjarniFloatArray *out);
+
+/**
+ * The last frames' probabilities, the final one padded with silence. The
+ * stream can be pushed to again afterwards, as if from silence.
+ *
+ * # Safety
+ *
+ * As for `kjarni_vad_stream_push`.
+ */
+enum KjarniErrorCode kjarni_vad_stream_finish(struct KjarniVadStream *stream,
+                                              struct KjarniFloatArray *out);
+
+/**
+ * Free a stream.
+ *
+ * # Safety
+ *
+ * `stream` must be null, or a handle from `kjarni_vad_stream_new` not
+ * already freed.
+ */
+void kjarni_vad_stream_free(struct KjarniVadStream *stream);
 
 #ifdef __cplusplus
 }  // extern "C"

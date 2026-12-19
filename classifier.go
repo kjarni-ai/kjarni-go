@@ -8,7 +8,6 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
 )
 
 // ClassifyResult holds the output of a classification. Label and Score
@@ -91,7 +90,7 @@ func NewClassifier(model string, opts ...Option) (*Classifier, error) {
 	}
 
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_classifierNewSym,
 		uintptr(unsafe.Pointer(&config)),
 		uintptr(unsafe.Pointer(&handle)),
@@ -99,7 +98,7 @@ func NewClassifier(model string, opts ...Option) (*Classifier, error) {
 
 	code := int32(r1)
 	if code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 
 	return &Classifier{handle: handle}, nil
@@ -118,7 +117,7 @@ func (c *Classifier) Classify(text string) (*ClassifyResult, error) {
 	defer keepText()
 
 	var results ffiClassResults
-	r1, _, _ := purego.SyscallN(
+	r1, ffiErr := ffiCall(
 		_classifierClassifySym,
 		c.handle,
 		textPtr,
@@ -127,7 +126,7 @@ func (c *Classifier) Classify(text string) (*ClassifyResult, error) {
 
 	code := int32(r1)
 	if code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 
 	defer freeClassResults(results)
@@ -216,10 +215,10 @@ func (c *Classifier) ClassifyBatch(texts []string) ([]*ClassifyResult, error) {
 	textsPtr, keep := cStringArray(texts)
 	defer keep()
 	var batch ffiClassBatch
-	r1, _, _ := purego.SyscallN(_classifierClassifyBatchSym, c.handle, textsPtr, uintptr(len(texts)),
+	r1, ffiErr := ffiCall(_classifierClassifyBatchSym, c.handle, textsPtr, uintptr(len(texts)),
 		uintptr(unsafe.Pointer(&batch)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	defer callWithStruct(_classBatchFreeSym, unsafe.Pointer(&batch), unsafe.Sizeof(batch))
 

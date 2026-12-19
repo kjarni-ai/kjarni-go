@@ -38,6 +38,13 @@ type options struct {
 	speed      float32
 	noFallback bool
 	seed       uint64
+
+	// Voice detector; nil keeps Silero's own default
+	speechThreshold *float32
+	minSpeechMs     *int
+	minSilenceMs    *int
+	speechPadMs     *int
+	maxSpeechSecs   float32
 }
 
 // Option configures a classifier, embedder, or other kjarni component.
@@ -251,5 +258,45 @@ func WithLabels(labels ...string) Option {
 func WithMultiLabel(on bool) Option {
 	return func(o *options) {
 		o.multiLabel = on
+	}
+}
+
+// WithSpeechThreshold sets how sure a voice detector must be that a moment is
+// speech, from 0 to 1 (default 0.5). Higher takes less noise for speech and
+// misses more quiet speech.
+func WithSpeechThreshold(p float32) Option {
+	return func(o *options) {
+		o.speechThreshold = &p
+	}
+}
+
+// WithMinSpeech drops speech shorter than ms milliseconds (default 250).
+func WithMinSpeech(ms int) Option {
+	return func(o *options) {
+		o.minSpeechMs = &ms
+	}
+}
+
+// WithMinSilence ends speech only after ms milliseconds of silence (default
+// 100).
+func WithMinSilence(ms int) Option {
+	return func(o *options) {
+		o.minSilenceMs = &ms
+	}
+}
+
+// WithSpeechPad adds ms milliseconds before and after each stretch of speech,
+// without overlapping the next (default 30).
+func WithSpeechPad(ms int) Option {
+	return func(o *options) {
+		o.speechPadMs = &ms
+	}
+}
+
+// WithMaxSpeech splits speech longer than secs seconds, at its longest pause
+// when it has one (default no limit).
+func WithMaxSpeech(secs float32) Option {
+	return func(o *options) {
+		o.maxSpeechSecs = secs
 	}
 }

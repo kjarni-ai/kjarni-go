@@ -5,8 +5,6 @@ import (
 	"runtime"
 	"sync"
 	"unsafe"
-
-	"github.com/ebitengine/purego"
 )
 
 // Segment is one timed piece of a transcript, in seconds from the start.
@@ -100,11 +98,11 @@ func (t *Transcript) subtitles(sym uintptr) (string, error) {
 	}
 
 	var out uintptr
-	r1, _, _ := purego.SyscallN(sym, uintptr(unsafe.Pointer(&c)), uintptr(unsafe.Pointer(&out)))
+	r1, ffiErr := ffiCall(sym, uintptr(unsafe.Pointer(&c)), uintptr(unsafe.Pointer(&out)))
 	runtime.KeepAlive(raw)
 	runtime.KeepAlive(&c)
 	if code := int32(r1); code != 0 {
-		return "", lastError(code)
+		return "", ffiErr
 	}
 	return takeString(out), nil
 }
@@ -152,14 +150,14 @@ func formatSubtitles(segments []Segment, sym uintptr) (string, error) {
 	}
 
 	var out uintptr
-	r1, _, _ := purego.SyscallN(sym, data, uintptr(len(raw)), uintptr(unsafe.Pointer(&out)))
+	r1, ffiErr := ffiCall(sym, data, uintptr(len(raw)), uintptr(unsafe.Pointer(&out)))
 	for _, keep := range keeps {
 		keep()
 	}
 	runtime.KeepAlive(raw)
 
 	if code := int32(r1); code != 0 {
-		return "", lastError(code)
+		return "", ffiErr
 	}
 	return takeString(out), nil
 }
@@ -277,9 +275,9 @@ func NewTranscriber(model string, opts ...Option) (*Transcriber, error) {
 		MaxSpeakers:    int32(o.maxSpeakers),
 	}
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(_transcriberNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
+	r1, ffiErr := ffiCall(_transcriberNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return &Transcriber{handle: handle}, nil
 }
@@ -295,9 +293,9 @@ func (t *Transcriber) TranscribeFile(path string) (*Transcript, error) {
 	pathPtr, keepPath := cString(path)
 	defer keepPath()
 	var raw ffiTranscription
-	r1, _, _ := purego.SyscallN(_transcriberTranscribeFileSym, t.handle, pathPtr, uintptr(unsafe.Pointer(&raw)))
+	r1, ffiErr := ffiCall(_transcriberTranscribeFileSym, t.handle, pathPtr, uintptr(unsafe.Pointer(&raw)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return takeTranscription(raw), nil
 }
@@ -318,11 +316,11 @@ func (t *Transcriber) Transcribe(samples []float32, sampleRate int) (*Transcript
 		data = uintptr(unsafe.Pointer(&samples[0]))
 	}
 	var raw ffiTranscription
-	r1, _, _ := purego.SyscallN(_transcriberTranscribePCMSym, t.handle, data, uintptr(len(samples)),
+	r1, ffiErr := ffiCall(_transcriberTranscribePCMSym, t.handle, data, uintptr(len(samples)),
 		uintptr(sampleRate), uintptr(unsafe.Pointer(&raw)))
 	runtime.KeepAlive(samples)
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return takeTranscription(raw), nil
 }

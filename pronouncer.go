@@ -59,9 +59,9 @@ func NewPronouncer(model string, opts ...Option) (*Pronouncer, error) {
 		Quiet:     boolToInt(o.quiet),
 	}
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(_pronouncerNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
+	r1, ffiErr := ffiCall(_pronouncerNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return &Pronouncer{handle: handle}, nil
 }
@@ -81,9 +81,9 @@ func (p *Pronouncer) Pronounce(word, language string) (string, error) {
 	langPtr, keepLang := cString(language)
 	defer keepLang()
 	var out uintptr
-	r1, _, _ := purego.SyscallN(_pronouncerPronounceSym, p.handle, wordPtr, langPtr, uintptr(unsafe.Pointer(&out)))
+	r1, ffiErr := ffiCall(_pronouncerPronounceSym, p.handle, wordPtr, langPtr, uintptr(unsafe.Pointer(&out)))
 	if code := int32(r1); code != 0 {
-		return "", lastError(code)
+		return "", ffiErr
 	}
 	return takeString(out), nil
 }
@@ -105,10 +105,10 @@ func (p *Pronouncer) PronounceBatch(words []string, language string) ([]string, 
 	langPtr, keepLang := cString(language)
 	defer keepLang()
 	var arr ffiStringArray
-	r1, _, _ := purego.SyscallN(_pronouncerPronounceBatchSym, p.handle, wordsPtr, uintptr(len(words)), langPtr,
+	r1, ffiErr := ffiCall(_pronouncerPronounceBatchSym, p.handle, wordsPtr, uintptr(len(words)), langPtr,
 		uintptr(unsafe.Pointer(&arr)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	defer callWithStruct(_stringArrayFreeSym, unsafe.Pointer(&arr), unsafe.Sizeof(arr))
 

@@ -170,7 +170,7 @@ func TestChatFromFolderMatchesByName(t *testing.T) {
 		return reply
 	}
 
-	want := send(NewChat("qwen2.5-0.5b-instruct", WithQuiet(true)))
+	want := send(NewChat("qwen2.5-0.5b-instruct-full", WithQuiet(true)))
 	if !strings.Contains(want, "Reykjav") {
 		t.Fatalf("by name: %q", want)
 	}

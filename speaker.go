@@ -67,11 +67,11 @@ func (s *Speech) WAV() ([]byte, error) {
 	}
 	out := make([]byte, 44+2*len(s.Samples))
 	var written uintptr
-	r1, _, _ := purego.SyscallN(_audioToWavSym, uintptr(unsafe.Pointer(&audio)),
+	r1, ffiErr := ffiCall(_audioToWavSym, uintptr(unsafe.Pointer(&audio)),
 		uintptr(unsafe.Pointer(&out[0])), uintptr(len(out)), uintptr(unsafe.Pointer(&written)))
 	runtime.KeepAlive(s.Samples)
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return out[:written], nil
 }
@@ -129,9 +129,9 @@ func NewSpeaker(model string, opts ...Option) (*Speaker, error) {
 		Quiet:     boolToInt(o.quiet),
 	}
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(_speakerNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
+	r1, ffiErr := ffiCall(_speakerNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return &Speaker{handle: handle}, nil
 }
@@ -170,11 +170,11 @@ func (s *Speaker) speak(sym uintptr, input, voice string, speed float32) (*Speec
 	defer keepVoice()
 	options := ffiSpeakOptions{Voice: voicePtr, Speed: speed}
 	var audio ffiAudio
-	r1, _, _ := purego.SyscallN(sym, s.handle, inputPtr, uintptr(unsafe.Pointer(&options)),
+	r1, ffiErr := ffiCall(sym, s.handle, inputPtr, uintptr(unsafe.Pointer(&options)),
 		uintptr(unsafe.Pointer(&audio)))
 	defer callWithStruct(_audioFreeSym, unsafe.Pointer(&audio), unsafe.Sizeof(audio))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return &Speech{Samples: copyFloats(audio.Samples, audio.Len), SampleRate: int(audio.SampleRate)}, nil
 }
@@ -197,14 +197,14 @@ func (s *Speaker) Stream(text, voice string, speed float32, onPiece func(*Speech
 	options := ffiSpeakOptions{Voice: voicePtr, Speed: speed}
 	state := &speechState{fn: onPiece}
 	cb, userData, release := registerSpeech(state)
-	r1, _, _ := purego.SyscallN(_speakerStreamSym, s.handle, textPtr, uintptr(unsafe.Pointer(&options)),
+	r1, ffiErr := ffiCall(_speakerStreamSym, s.handle, textPtr, uintptr(unsafe.Pointer(&options)),
 		cb, userData, 0)
 	release()
 	if state.panicked {
 		panic(state.panicValue)
 	}
 	if code := int32(r1); code != 0 {
-		return lastError(code)
+		return ffiErr
 	}
 	return nil
 }
@@ -230,9 +230,9 @@ func (s *Speaker) Pronounce(word, how string) error {
 	defer keepWord()
 	howPtr, keepHow := cString(how)
 	defer keepHow()
-	r1, _, _ := purego.SyscallN(_speakerPronounceSym, s.handle, wordPtr, howPtr)
+	r1, ffiErr := ffiCall(_speakerPronounceSym, s.handle, wordPtr, howPtr)
 	if code := int32(r1); code != 0 {
-		return lastError(code)
+		return ffiErr
 	}
 	return nil
 }
@@ -251,9 +251,9 @@ func (s *Speaker) LoadLexicon(path string) error {
 	}
 	pathPtr, keepPath := cString(path)
 	defer keepPath()
-	r1, _, _ := purego.SyscallN(_speakerLoadLexiconSym, s.handle, pathPtr)
+	r1, ffiErr := ffiCall(_speakerLoadLexiconSym, s.handle, pathPtr)
 	if code := int32(r1); code != 0 {
-		return lastError(code)
+		return ffiErr
 	}
 	return nil
 }
@@ -272,9 +272,9 @@ func (s *Speaker) Phonemes(text, voice string) (string, error) {
 	voicePtr, keepVoice := cStringOrNull(voice)
 	defer keepVoice()
 	var out uintptr
-	r1, _, _ := purego.SyscallN(_speakerPhonemesSym, s.handle, textPtr, voicePtr, uintptr(unsafe.Pointer(&out)))
+	r1, ffiErr := ffiCall(_speakerPhonemesSym, s.handle, textPtr, voicePtr, uintptr(unsafe.Pointer(&out)))
 	if code := int32(r1); code != 0 {
-		return "", lastError(code)
+		return "", ffiErr
 	}
 	return takeString(out), nil
 }
@@ -289,9 +289,9 @@ func (s *Speaker) Voices() ([]string, error) {
 	}
 
 	var arr ffiStringArray
-	r1, _, _ := purego.SyscallN(_speakerVoicesSym, s.handle, uintptr(unsafe.Pointer(&arr)))
+	r1, ffiErr := ffiCall(_speakerVoicesSym, s.handle, uintptr(unsafe.Pointer(&arr)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	defer callWithStruct(_stringArrayFreeSym, unsafe.Pointer(&arr), unsafe.Sizeof(arr))
 

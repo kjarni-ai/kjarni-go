@@ -76,9 +76,9 @@ func NewDiarizer(opts ...Option) (*Diarizer, error) {
 		Quiet:       boolToInt(o.quiet),
 	}
 	var handle uintptr
-	r1, _, _ := purego.SyscallN(_diarizerNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
+	r1, ffiErr := ffiCall(_diarizerNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return &Diarizer{handle: handle}, nil
 }
@@ -111,10 +111,10 @@ func (d *Diarizer) DiarizeFile(path string) (*Diarization, error) {
 	pathPtr, keepPath := cString(path)
 	defer keepPath()
 	var raw ffiDiarization
-	r1, _, _ := purego.SyscallN(_diarizerDiarizeFileSym, d.handle, pathPtr, uintptr(unsafe.Pointer(&raw)))
+	r1, ffiErr := ffiCall(_diarizerDiarizeFileSym, d.handle, pathPtr, uintptr(unsafe.Pointer(&raw)))
 	result := takeDiarization(&raw)
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return result, nil
 }
@@ -134,12 +134,12 @@ func (d *Diarizer) Diarize(samples []float32, sampleRate int) (*Diarization, err
 		data = uintptr(unsafe.Pointer(&samples[0]))
 	}
 	var raw ffiDiarization
-	r1, _, _ := purego.SyscallN(_diarizerDiarizeAudioSym, d.handle, data, uintptr(len(samples)),
+	r1, ffiErr := ffiCall(_diarizerDiarizeAudioSym, d.handle, data, uintptr(len(samples)),
 		uintptr(sampleRate), uintptr(unsafe.Pointer(&raw)))
 	runtime.KeepAlive(samples)
 	result := takeDiarization(&raw)
 	if code := int32(r1); code != 0 {
-		return nil, lastError(code)
+		return nil, ffiErr
 	}
 	return result, nil
 }
