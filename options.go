@@ -21,6 +21,8 @@ type options struct {
 	wordTimestamps bool
 	speakers       bool
 	maxSpeakers    int
+	numSpeakers    int
+	knownVoices    map[string][]float32
 	prompt         string
 
 	// Classifier
@@ -157,6 +159,25 @@ func WithSpeakers(enabled bool) Option {
 func WithMaxSpeakers(n int) Option {
 	return func(o *options) {
 		o.maxSpeakers = n
+	}
+}
+
+// WithNumSpeakers makes a Transcriber with WithSpeakers, or a Diarizer, name
+// exactly n speakers, for a recording known to have that many: fewer are kept as
+// WithMaxSpeakers does, and when too few are heard, voices are told apart by
+// their sound and split. Not with WithMaxSpeakers.
+func WithNumSpeakers(n int) Option {
+	return func(o *options) {
+		o.numSpeakers = n
+	}
+}
+
+// WithKnownVoices gives a Transcriber with WithSpeakers, or a Diarizer, names
+// for voices, each embedding from an earlier result's Voices: a speaker whose voice
+// matches one gets its name in SpeakerVoice.Name.
+func WithKnownVoices(voices map[string][]float32) Option {
+	return func(o *options) {
+		o.knownVoices = voices
 	}
 }
 

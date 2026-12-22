@@ -10,9 +10,13 @@ import (
 )
 
 type ffiDiarizerConfig struct {
-	MaxSpeakers uintptr
-	Quiet       int32
-	_           int32 // padding
+	MaxSpeakers          uintptr
+	Quiet                int32
+	_                    int32 // padding
+	NumSpeakers          uintptr
+	KnownVoiceNames      uintptr
+	KnownVoiceEmbeddings uintptr
+	KnownVoicesLen       uintptr
 }
 
 type ffiSpeakerTurn struct {
@@ -27,6 +31,8 @@ type ffiDiarization struct {
 	Speakers     uintptr
 	DurationSecs float32
 	_            int32 // padding
+	Voices       uintptr
+	VoicesLen    uintptr
 }
 
 // SpeakerTurn is one stretch of speech by one speaker.
@@ -46,6 +52,10 @@ type Diarization struct {
 	Speakers int
 	// Duration is the recording's length in seconds.
 	Duration float32
+	// Voices are each speaker's voice, for those heard alone for at least a
+	// second: compare them with VoiceSimilarity, or pass them back with
+	// WithKnownVoices.
+	Voices []SpeakerVoice
 }
 
 // Diarizer says who speaks when in a recording, without a transcript, with
@@ -56,10 +66,12 @@ type Diarizer struct {
 	closed bool
 }
 
-// NewDiarizer loads the speaker model, downloading it (about 400 MB) on first
-// use. WithMaxSpeakers keeps the speakers heard longest; speech the model
-// gives to anyone else goes to the kept speaker heard nearest it. WithQuiet
-// hides download progress.
+// NewDiarizer loads the speaker models, downloading them (about 480 MB) on
+// first use. WithMaxSpeakers keeps the speakers heard longest; speech the
+// model gives to anyone else goes to the kept speaker heard nearest it.
+// WithNumSpeakers asks for exactly that many, splitting voices by their sound
+// when too few are heard. WithKnownVoices names speakers whose voices match.
+// WithQuiet hides download progress.
 func NewDiarizer(opts ...Option) (*Diarizer, error) {
 	if err := ensureInit(); err != nil {
 		return nil, err
@@ -71,10 +83,20 @@ func NewDiarizer(opts ...Option) (*Diarizer, error) {
 	if o.maxSpeakers < 0 {
 		return nil, errors.New("max speakers must be at least 1")
 	}
+	if o.numSpeakers < 0 {
+		return nil, errors.New("num speakers must be at least 1")
+	}
+	known, err := newKnownVoices(o.knownVoices)
+	if err != nil {
+		return nil, err
+	}
+	defer known.release()
 	config := ffiDiarizerConfig{
 		MaxSpeakers: uintptr(o.maxSpeakers),
 		Quiet:       boolToInt(o.quiet),
+		NumSpeakers: uintptr(o.numSpeakers),
 	}
+	config.KnownVoiceNames, config.KnownVoiceEmbeddings, config.KnownVoicesLen = known.pointers()
 	var handle uintptr
 	r1, ffiErr := ffiCall(_diarizerNewSym, uintptr(unsafe.Pointer(&config)), uintptr(unsafe.Pointer(&handle)))
 	if code := int32(r1); code != 0 {
@@ -90,6 +112,7 @@ func takeDiarization(raw *ffiDiarization) *Diarization {
 		Turns:    make([]SpeakerTurn, int(raw.Len)),
 		Speakers: int(raw.Speakers),
 		Duration: raw.DurationSecs,
+		Voices:   takeVoices(raw.Voices, raw.VoicesLen),
 	}
 	if raw.Len == 0 || raw.Turns == 0 {
 		return d

@@ -37,8 +37,8 @@ func TestTheRegistryGivesAModelsSize(t *testing.T) {
 
 func TestADownloadedModelIsNotFetchedAgain(t *testing.T) {
 	requireModelCache(t)
-	if ok, _ := IsModelDownloaded("whisper-small"); !ok {
-		t.Skip("whisper-small is not downloaded")
+	if err := DownloadModel(context.Background(), "whisper-small", nil); err != nil {
+		t.Fatalf("DownloadModel: %v", err)
 	}
 	reports := 0
 	if err := DownloadModel(context.Background(), "whisper-small", func(DownloadProgress) { reports++ }); err != nil {

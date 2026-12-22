@@ -83,3 +83,41 @@ func TestDiarizerMaxSpeakers(t *testing.T) {
 		t.Error("a negative limit was taken")
 	}
 }
+
+func TestDiarizerVoicesNameSpeakersAndAnExactCountSplitsThem(t *testing.T) {
+	skipHeavy(t)
+	speech := repoFixture(t, "crates/kjarni/tests/fixtures/speech.wav")
+	two := repoFixture(t, "crates/kjarni/tests/fixtures/two_speakers.flac")
+	d, err := NewDiarizer(WithQuiet(true))
+	if err != nil {
+		t.Fatalf("NewDiarizer: %v", err)
+	}
+	alone, err := d.DiarizeFile(speech)
+	d.Close()
+	if err != nil || len(alone.Voices) != 1 {
+		t.Fatalf("speech.wav: %v, %d voices", err, len(alone.Voices))
+	}
+	named, err := NewDiarizer(WithQuiet(true), WithKnownVoices(map[string][]float32{"Kennedy": alone.Voices[0].Embedding}))
+	if err != nil {
+		t.Fatalf("NewDiarizer with known voices: %v", err)
+	}
+	got, err := named.DiarizeFile(two)
+	named.Close()
+	if err != nil || len(got.Voices) != 2 || got.Voices[0].Name == nil || *got.Voices[0].Name != "Kennedy" || got.Voices[1].Name != nil {
+		t.Fatalf("named voices: %v, %+v", err, got.Voices)
+	}
+	three, err := NewDiarizer(WithQuiet(true), WithNumSpeakers(3))
+	if err != nil {
+		t.Fatalf("NewDiarizer with 3 speakers: %v", err)
+	}
+	defer three.Close()
+	got, err = three.DiarizeFile(two)
+	if err != nil || got.Speakers != 3 || len(got.Voices) != 3 {
+		t.Fatalf("3 speakers: %v, %d speakers, %d voices", err, got.Speakers, len(got.Voices))
+	}
+	for i, want := range []float32{12.32, 13.81, 1.5} {
+		if math.Abs(float64(got.Voices[i].SpeechSecs-want)) > 0.05 {
+			t.Errorf("voice %d: %v s, not %v", i, got.Voices[i].SpeechSecs, want)
+		}
+	}
+}

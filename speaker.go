@@ -61,10 +61,7 @@ func (s *Speech) WAV() ([]byte, error) {
 	if _audioToWavSym == 0 {
 		return nil, errors.New("this Kjarni library has no text to speech; update it")
 	}
-	audio := ffiAudio{Len: uintptr(len(s.Samples)), SampleRate: uint32(s.SampleRate)}
-	if len(s.Samples) > 0 {
-		audio.Samples = uintptr(unsafe.Pointer(&s.Samples[0]))
-	}
+	audio := s.ffi()
 	out := make([]byte, 44+2*len(s.Samples))
 	var written uintptr
 	r1, ffiErr := ffiCall(_audioToWavSym, uintptr(unsafe.Pointer(&audio)),
@@ -76,13 +73,65 @@ func (s *Speech) WAV() ([]byte, error) {
 	return out[:written], nil
 }
 
-// Save writes the audio to path as a mono 16-bit PCM WAV file.
+func (s *Speech) ffi() ffiAudio {
+	audio := ffiAudio{Len: uintptr(len(s.Samples)), SampleRate: uint32(s.SampleRate)}
+	if len(s.Samples) > 0 {
+		audio.Samples = uintptr(unsafe.Pointer(&s.Samples[0]))
+	}
+	return audio
+}
+
+// Encode returns the audio as a file in format: "wav" (16-bit), "wav-float",
+// "pcm" (16-bit, no header), "flac", "opus" (in Ogg) or "mp3".
+func (s *Speech) Encode(format string) ([]byte, error) {
+	if err := ensureInit(); err != nil {
+		return nil, err
+	}
+	if _audioEncodeSym == 0 {
+		return nil, errors.New("this Kjarni library writes WAV only; update it")
+	}
+	name, keepName := cString(format)
+	defer keepName()
+	audio := s.ffi()
+	var size uintptr
+	r1, ffiErr := ffiCall(_audioEncodeSym, uintptr(unsafe.Pointer(&audio)), name, 0, 0,
+		uintptr(unsafe.Pointer(&size)))
+	if code := int32(r1); code != 0 {
+		runtime.KeepAlive(s.Samples)
+		return nil, ffiErr
+	}
+	out := make([]byte, size+1)
+	r1, ffiErr = ffiCall(_audioEncodeSym, uintptr(unsafe.Pointer(&audio)), name,
+		uintptr(unsafe.Pointer(&out[0])), uintptr(len(out)), uintptr(unsafe.Pointer(&size)))
+	runtime.KeepAlive(s.Samples)
+	if code := int32(r1); code != 0 {
+		return nil, ffiErr
+	}
+	return out[:size], nil
+}
+
+// Save writes the audio to path in the format its extension names (.wav,
+// .flac, .opus or .ogg, .mp3, .pcm), and as a 16-bit WAV for any other.
 func (s *Speech) Save(path string) error {
-	wav, err := s.WAV()
-	if err != nil {
+	if err := ensureInit(); err != nil {
 		return err
 	}
-	return os.WriteFile(path, wav, 0o644)
+	if _audioWriteSym == 0 {
+		wav, err := s.WAV()
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(path, wav, 0o644)
+	}
+	cPath, keepPath := cString(path)
+	defer keepPath()
+	audio := s.ffi()
+	r1, ffiErr := ffiCall(_audioWriteSym, uintptr(unsafe.Pointer(&audio)), cPath)
+	runtime.KeepAlive(s.Samples)
+	if code := int32(r1); code != 0 {
+		return ffiErr
+	}
+	return nil
 }
 
 // Speaker speaks English text with Kokoro-82M, at 24 kHz. af_heart and the

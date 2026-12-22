@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"unsafe"
 )
@@ -98,6 +99,28 @@ func TestSpeakerSpeaksPhonemes(t *testing.T) {
 	}
 	if saved, _ := os.ReadFile(path); !slices.Equal(saved, wav) {
 		t.Error("the saved file is not the WAV")
+	}
+
+	if again, err := speech.Encode("wav"); err != nil || !slices.Equal(again, wav) {
+		t.Errorf("Encode(wav) = %d bytes, %v", len(again), err)
+	}
+	for _, c := range []struct{ name, start string }{
+		{"flac", "fLaC"}, {"opus", "OggS"}, {"mp3", "\xff"},
+	} {
+		bytes, err := speech.Encode(c.name)
+		if err != nil || !strings.HasPrefix(string(bytes), c.start) {
+			t.Fatalf("Encode(%s) = %d bytes, %v", c.name, len(bytes), err)
+		}
+		path := filepath.Join(t.TempDir(), "hello."+c.name)
+		if err := speech.Save(path); err != nil {
+			t.Fatalf("Save %s: %v", path, err)
+		}
+		if saved, _ := os.ReadFile(path); !slices.Equal(saved, bytes) {
+			t.Errorf("the saved %s file is not what Encode gave", c.name)
+		}
+	}
+	if _, err := speech.Encode("aac"); err == nil {
+		t.Error("Encode(aac) gave no error")
 	}
 
 	voices, err := s.Voices()

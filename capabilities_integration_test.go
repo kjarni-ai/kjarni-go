@@ -16,26 +16,37 @@ import (
 	"time"
 )
 
-// skipHeavy skips tests that need a model of several hundred megabytes when
-// KJARNI_SKIP_HEAVY is set, so CI can run the rest without the downloads.
+// skipHeavy skips tests that need a model of several hundred megabytes on CI
+// (GitHub Actions sets CI), so CI runs the rest without the downloads; the
+// nightly test-everything.sh runs them.
 func skipHeavy(t *testing.T) {
 	t.Helper()
-	if os.Getenv("KJARNI_SKIP_HEAVY") != "" {
-		t.Skip("KJARNI_SKIP_HEAVY is set")
+	if os.Getenv("CI") != "" {
+		t.Skip("heavy test, skipped on CI")
 	}
 }
 
-// repoFixture resolves a path under the repo root, four levels above this
-// package. In the published kjarni-go module the fixtures are absent, so the
-// tests that need them skip.
+// repoFixture resolves a path under the Kjarni repo: the nearest directory
+// above the working directory that holds crates/kjarni-ffi/Cargo.toml. The
+// published kjarni-go module is not inside the repo, so there the tests that
+// need fixtures skip.
 func repoFixture(t *testing.T, rel string) string {
 	t.Helper()
-	p := filepath.Join("..", "..", "..", "..", rel)
-	if _, err := os.Stat(p); err != nil {
-		t.Skipf("fixture %s not found", rel)
+	dir, _ := filepath.Abs(".")
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "crates", "kjarni-ffi", "Cargo.toml")); err == nil {
+			p := filepath.Join(dir, rel)
+			if _, err := os.Stat(p); err != nil {
+				t.Fatalf("fixture %s not found in the repo", rel)
+			}
+			return p
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Skipf("not inside the Kjarni repo, so %s is not available", rel)
+		}
+		dir = parent
 	}
-	abs, _ := filepath.Abs(p)
-	return abs
 }
 
 func wantCode(t *testing.T, err error, code ErrorCode) {
@@ -284,6 +295,50 @@ func TestTranscriberSpeakers(t *testing.T) {
 	}
 	if !country {
 		t.Error(`" country." is not Kennedy's`)
+	}
+}
+
+func TestTranscriberRecognisesAVoice(t *testing.T) {
+	skipHeavy(t)
+	// Kennedy alone in speech.wav, then in two_speakers.flac: his voice
+	// matches speaker 0 there (0.9896 in the Rust tests), not the reader.
+	tr, err := NewTranscriber("", WithLanguage("en"), WithQuiet(true), WithSpeakers(true))
+	if err != nil {
+		t.Fatalf("NewTranscriber: %v", err)
+	}
+	defer tr.Close()
+	alone, err := tr.TranscribeFile(repoFixture(t, "crates/kjarni/tests/fixtures/speech.wav"))
+	if err != nil || len(alone.Voices) != 1 {
+		t.Fatalf("speech.wav: %v, voices %v", err, alone)
+	}
+	kennedy := alone.Voices[0].Embedding
+	two := repoFixture(t, "crates/kjarni/tests/fixtures/two_speakers.flac")
+	got, err := tr.TranscribeFile(two)
+	if err != nil || len(got.Voices) != 2 {
+		t.Fatalf("two_speakers.flac: %v, %d voices", err, len(got.Voices))
+	}
+	if s := VoiceSimilarity(kennedy, got.Voices[0].Embedding); s < 0.9886 || s > 0.9906 {
+		t.Errorf("Kennedy against Kennedy: %v, not 0.9896", s)
+	}
+	if s := VoiceSimilarity(kennedy, got.Voices[1].Embedding); s >= SameSpeakerThreshold {
+		t.Errorf("Kennedy against the reader: %v", s)
+	}
+
+	named, err := NewTranscriber("", WithLanguage("en"), WithQuiet(true), WithSpeakers(true),
+		WithKnownVoices(map[string][]float32{"Kennedy": kennedy}))
+	if err != nil {
+		t.Fatalf("NewTranscriber: %v", err)
+	}
+	defer named.Close()
+	n, err := named.TranscribeFile(two)
+	if err != nil {
+		t.Fatalf("TranscribeFile: %v", err)
+	}
+	if len(n.Voices) != 2 || n.Voices[0].Name == nil || *n.Voices[0].Name != "Kennedy" || n.Voices[1].Name != nil {
+		t.Errorf("names: %+v", n.Voices)
+	}
+	if _, err := NewTranscriber("", WithQuiet(true), WithNumSpeakers(2)); err == nil {
+		t.Error("num speakers without speakers was accepted")
 	}
 }
 
@@ -742,6 +797,7 @@ func TestIndexSync(t *testing.T) {
 
 func TestImageIndex(t *testing.T) {
 	skipHeavy(t)
+	// The committed photos the Rust CLIP tests read.
 	photos := repoFixture(t, "tests/fixtures/clip/photos")
 
 	x, err := NewImageIndex("")

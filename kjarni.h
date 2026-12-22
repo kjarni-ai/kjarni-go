@@ -12,6 +12,18 @@
 #include <stdbool.h>
 
 /**
+ * Numbers in a voice embedding.
+ */
+#define KJARNI_VOICE_EMBEDDING_DIM 192
+
+/**
+ * Voices more alike than this, by [`kjarni_voice_similarity`], are taken for
+ * the same speaker. Measured on LibriSpeech test-clean: 1% of different
+ * speakers' 3 s clips score above it.
+ */
+#define KJARNI_SAME_SPEAKER_THRESHOLD 0.30
+
+/**
  * Error codes returned by Kjarni FFI functions.
  */
 typedef enum KjarniErrorCode {
@@ -553,6 +565,24 @@ typedef struct KjarniDiarizerConfig {
    * Non-zero suppresses download progress.
    */
   int32_t quiet;
+  /**
+   * Exactly this many speakers, for a recording known to have that many:
+   * fewer are kept as `max_speakers` does, and when too few are heard,
+   * voices are told apart by their embeddings and split. 0 for as many as
+   * are heard. Not with `max_speakers`.
+   */
+  uintptr_t num_speakers;
+  /**
+   * `known_voices_len` names to give speakers whose voices match, as in
+   * `KjarniTranscriberConfig`. Null when `known_voices_len` is 0.
+   */
+  const char *const *known_voice_names;
+  /**
+   * `known_voices_len` embeddings of `KJARNI_VOICE_EMBEDDING_DIM` numbers
+   * each, one after another.
+   */
+  const float *known_voice_embeddings;
+  uintptr_t known_voices_len;
 } KjarniDiarizerConfig;
 
 /**
@@ -569,6 +599,31 @@ typedef struct KjarniSpeakerTurn {
    */
   uintptr_t speaker;
 } KjarniSpeakerTurn;
+
+/**
+ * A speaker's voice in a transcript. `name` is owned by the enclosing
+ * [`KjarniTranscription`].
+ */
+typedef struct KjarniSpeakerVoice {
+  /**
+   * The speaker, as numbered in segments and words.
+   */
+  int32_t speaker;
+  /**
+   * Seconds of the speaker's speech, heard alone, the embedding was taken
+   * from.
+   */
+  float speech_secs;
+  /**
+   * The known voice it matched, or null.
+   */
+  char *name;
+  /**
+   * ECAPA-TDNN's numbers for the voice; compare two with
+   * [`kjarni_voice_similarity`].
+   */
+  float embedding[KJARNI_VOICE_EMBEDDING_DIM];
+} KjarniSpeakerVoice;
 
 /**
  * Who speaks when. Free with [`kjarni_diarization_free`].
@@ -588,6 +643,11 @@ typedef struct KjarniDiarization {
    * The recording's length in seconds.
    */
   float duration_secs;
+  /**
+   * Each speaker's voice, for those heard alone for at least a second.
+   */
+  struct KjarniSpeakerVoice *voices;
+  uintptr_t voices_len;
 } KjarniDiarization;
 
 /**
@@ -1124,7 +1184,7 @@ typedef struct KjarniSummarizerConfig {
 typedef struct KjarniTranscriberConfig {
   enum KjarniDevice device;
   /**
-   * Model name, e.g. "whisper-small" (the default), "whisper-large-v3-turbo", "whisper-large-v3", "kyutai-stt-1b-en-fr" or "qwen3-asr-0.6b".
+   * Model name, e.g. "whisper-small" (the default), "whisper-large-v3-turbo", "whisper-large-v3", "kyutai-stt-1b-en-fr", "qwen3-asr-0.6b" or "parakeet-tdt-0.6b-v3".
    */
   const char *model_name;
   /**
@@ -1172,6 +1232,26 @@ typedef struct KjarniTranscriberConfig {
    * 0 for no limit.
    */
   int32_t max_speakers;
+  /**
+   * With `speakers`, exactly this many speakers, for a recording known to
+   * have that many: fewer are kept as `max_speakers` does, and when too
+   * few are heard, voices are told apart by their embeddings and split.
+   * 0 for as many as are heard. Not with `max_speakers`.
+   */
+  int32_t num_speakers;
+  /**
+   * With `speakers`, `known_voices_len` names to give speakers whose
+   * voices match: each speaker's [`KjarniSpeakerVoice::name`] is the most
+   * alike of these above `KJARNI_SAME_SPEAKER_THRESHOLD`, each name used
+   * once. Null when `known_voices_len` is 0.
+   */
+  const char *const *known_voice_names;
+  /**
+   * `known_voices_len` embeddings of `KJARNI_VOICE_EMBEDDING_DIM` numbers
+   * each, one after another, from an earlier transcript's voices.
+   */
+  const float *known_voice_embeddings;
+  uintptr_t known_voices_len;
 } KjarniTranscriberConfig;
 
 /**
@@ -1251,6 +1331,12 @@ typedef struct KjarniTranscription {
    */
   struct KjarniTranscriptionWord *words;
   uintptr_t words_len;
+  /**
+   * With `speakers`, each speaker's voice, for those heard alone for at
+   * least a second; otherwise null.
+   */
+  struct KjarniSpeakerVoice *voices;
+  uintptr_t voices_len;
 } KjarniTranscription;
 
 /**
@@ -3242,6 +3328,43 @@ enum KjarniErrorCode kjarni_audio_to_wav(const struct KjarniAudio *audio,
                                          uintptr_t *written);
 
 /**
+ * Audio as the bytes of a file in `format`: `wav` (16-bit), `wav-float`,
+ * `pcm` (16-bit, no header), `flac`, `opus` (in Ogg) or `mp3`.
+ *
+ * `written` receives the size the file needs. With `out` null that is all,
+ * so a caller can ask for the size first; otherwise the file is written to
+ * `out` if `out_len` is at least that, and the call fails with
+ * `KJARNI_ERROR_INVALID_CONFIG` if not. Asking for the size encodes the
+ * audio, so for a compressed format each call does the work.
+ *
+ * # Safety
+ *
+ * - `audio` must point to audio whose `samples` holds `len` floats (null when
+ *   `len` is 0).
+ * - `format` must be a nul-terminated string.
+ * - `out` must be null or point to `out_len` writable bytes.
+ * - `written` must be a valid, writable pointer.
+ */
+enum KjarniErrorCode kjarni_audio_encode(const struct KjarniAudio *audio,
+                                         const char *format,
+                                         uint8_t *out,
+                                         uintptr_t out_len,
+                                         uintptr_t *written);
+
+/**
+ * Write audio to `path` in the format its extension names: `.wav`,
+ * `.flac`, `.opus` or `.ogg`, `.mp3`, or `.pcm`; any other extension gets a
+ * 16-bit PCM WAV file.
+ *
+ * # Safety
+ *
+ * - `audio` must point to audio whose `samples` holds `len` floats (null when
+ *   `len` is 0).
+ * - `path` must be a nul-terminated string.
+ */
+enum KjarniErrorCode kjarni_audio_write(const struct KjarniAudio *audio, const char *path);
+
+/**
  * Get default summarizer configuration.
  */
 struct KjarniSummarizerConfig kjarni_summarizer_config_default(void);
@@ -3285,6 +3408,17 @@ enum KjarniErrorCode kjarni_summarizer_summarize(const struct KjarniSummarizer *
  * Get default transcriber configuration.
  */
 struct KjarniTranscriberConfig kjarni_transcriber_config_default(void);
+
+/**
+ * How alike two voice embeddings of `len` numbers are, from -1 to 1 (cosine
+ * similarity); above `KJARNI_SAME_SPEAKER_THRESHOLD` they are taken for the
+ * same speaker. 0 when either is null or all zeros.
+ *
+ * # Safety
+ *
+ * `a` and `b` must each be null or point to `len` readable floats.
+ */
+float kjarni_voice_similarity(const float *a, const float *b, uintptr_t len);
 
 /**
  * Free a transcript and every string in it.
