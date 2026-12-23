@@ -165,6 +165,28 @@ func TestSubtitlesNameTheSpeaker(t *testing.T) {
 	}
 }
 
+func TestSubtitlesNameKnownVoices(t *testing.T) {
+	requireTranscriptSubtitleSymbols(t)
+	first, second := 0, 1
+	host := "Host"
+	tr := &Transcript{
+		DurationSecs: 2,
+		Segments: []Segment{
+			{Start: 0, End: 1, Text: " Ask not.", Speaker: &first},
+			{Start: 1, End: 2, Text: " Four score.", Speaker: &second},
+		},
+		Voices: []SpeakerVoice{{Speaker: 0, SpeechSecs: 1, Name: &host}, {Speaker: 1, SpeechSecs: 1}},
+	}
+	want := "1\n00:00:00,000 --> 00:00:01,000\nHost: Ask not.\n\n2\n00:00:01,000 --> 00:00:02,000\nSpeaker 2: Four score.\n\n"
+	if got, err := tr.ToSRT(); err != nil || got != want {
+		t.Errorf("ToSRT = (%q, %v), want (%q, nil)", got, err, want)
+	}
+	want = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n<v Host>Ask not.\n\n00:00:01.000 --> 00:00:02.000\n<v Speaker 2>Four score.\n\n"
+	if got, err := tr.ToVTT(); err != nil || got != want {
+		t.Errorf("ToVTT = (%q, %v), want (%q, nil)", got, err, want)
+	}
+}
+
 func TestNativeStructSizes(t *testing.T) {
 	// The sizes of the C API's structs on a 64-bit build.
 	if s := unsafe.Sizeof(ffiTranscriptionSegment{}); s != 24 {

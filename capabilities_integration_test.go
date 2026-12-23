@@ -592,6 +592,69 @@ func TestLiveTranscription(t *testing.T) {
 	}
 }
 
+// Translated captions: one per sentence, sharing the translator's model once
+// the translator is closed.
+func TestLiveTranslation(t *testing.T) {
+	skipHeavy(t)
+	samples, rate := readWav(t, repoFixture(t, "crates/kjarni/tests/fixtures/speech.wav"))
+	tr, err := NewTranscriber("kyutai-stt-1b-en-fr", WithQuiet(true))
+	if err != nil {
+		t.Fatalf("NewTranscriber: %v", err)
+	}
+	defer tr.Close()
+	live, err := tr.Live(rate)
+	if err != nil {
+		t.Fatalf("Live: %v", err)
+	}
+	defer live.Close()
+	mt, err := NewTranslator("opus-mt-en-de", WithQuiet(true))
+	if err != nil {
+		t.Fatalf("NewTranslator: %v", err)
+	}
+	if err := live.Translate(mt, "en", "xx"); err == nil {
+		t.Error("an unknown language was accepted")
+	}
+	if err := live.Translate(mt, "en", "de"); err != nil {
+		t.Fatalf("Translate: %v", err)
+	}
+	mt.Close()
+
+	var captions []TranslatedCaption
+	collect := func() {
+		got, err := live.Captions()
+		if err != nil {
+			t.Fatalf("Captions: %v", err)
+		}
+		captions = append(captions, got...)
+	}
+	block := rate / 50
+	for i := 0; i < len(samples); i += block {
+		if _, err := live.Push(samples[i:min(i+block, len(samples))]); err != nil {
+			t.Fatalf("Push: %v", err)
+		}
+		collect()
+	}
+	if _, err := live.Finish(); err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+	collect()
+	var said, german []string
+	for _, c := range captions {
+		said = append(said, c.Text)
+		german = append(german, c.Translation)
+		if c.Speaker != nil || c.Start > c.End {
+			t.Errorf("caption %+v", c)
+		}
+	}
+	want := "And so, my fellow Americans, ask not what your country can do for you. Ask what you can do for your country."
+	if len(captions) != 2 || strings.Join(said, " ") != want {
+		t.Errorf("captions = %q, want the two sentences of %q", said, want)
+	}
+	if !strings.Contains(strings.Join(german, " "), "Land") {
+		t.Errorf("translations = %q", german)
+	}
+}
+
 // With speakers and one voice, every final word is speaker 0, and words wait
 // as not final until the speaker model has heard them.
 func TestLiveSpeakers(t *testing.T) {

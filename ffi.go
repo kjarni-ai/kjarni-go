@@ -167,6 +167,9 @@ var (
 	_liveFinishSym                uintptr
 	_liveFreeSym                  uintptr
 	_liveWordsFreeSym             uintptr
+	_liveTranslateSym             uintptr
+	_liveCaptionsSym              uintptr
+	_captionsFreeSym              uintptr
 	_audioDevicesSym              uintptr
 	_audioDevicesFreeSym          uintptr
 	_captureOpenSym               uintptr
@@ -510,6 +513,9 @@ func initFFI() error {
 	_liveFinishSym, _ = symbol(handle, "kjarni_live_finish")
 	_liveFreeSym, _ = symbol(handle, "kjarni_live_free")
 	_liveWordsFreeSym, _ = symbol(handle, "kjarni_live_words_free")
+	_liveTranslateSym, _ = symbol(handle, "kjarni_live_translate")
+	_liveCaptionsSym, _ = symbol(handle, "kjarni_live_captions")
+	_captionsFreeSym, _ = symbol(handle, "kjarni_translated_captions_free")
 	// Audio capture likewise: NewCapture says what is missing.
 	_audioDevicesSym, _ = symbol(handle, "kjarni_audio_devices")
 	_audioDevicesFreeSym, _ = symbol(handle, "kjarni_audio_devices_free")

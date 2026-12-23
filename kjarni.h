@@ -870,6 +870,40 @@ typedef struct KjarniSyncStats {
 } KjarniSyncStats;
 
 /**
+ * A caption of a live transcription and its translation. The strings are
+ * owned by the enclosing [`KjarniTranslatedCaptions`].
+ */
+typedef struct KjarniTranslatedCaption {
+  /**
+   * When its first and last words were spoken, in seconds from the start
+   * of the session.
+   */
+  float start;
+  float end;
+  /**
+   * Who said it, as [`KjarniLiveWord::speaker`]: -1 without speakers.
+   */
+  int32_t speaker;
+  /**
+   * What was said, its final words joined by spaces.
+   */
+  char *text;
+  /**
+   * `text` in the target language.
+   */
+  char *translation;
+} KjarniTranslatedCaption;
+
+/**
+ * Translated captions, possibly none. Free with
+ * [`kjarni_translated_captions_free`].
+ */
+typedef struct KjarniTranslatedCaptions {
+  struct KjarniTranslatedCaption *captions;
+  uintptr_t len;
+} KjarniTranslatedCaptions;
+
+/**
  * A word heard. `text` is owned by the enclosing [`KjarniLiveWords`].
  */
 typedef struct KjarniLiveWord {
@@ -1358,7 +1392,8 @@ typedef struct KjarniTranslatorConfig {
   /**
    * Model name. Null picks by the `from` and `to` below: Opus-MT for English and
    * German, French, Spanish or Chinese in either direction, otherwise
-   * "flan-t5-base", which often returns the input unchanged.
+   * "madlad400-3b" (6 GB). With either left null, "flan-t5-base", which often
+   * returns the input unchanged.
    */
   const char *model_name;
   /**
@@ -2555,6 +2590,47 @@ uintptr_t kjarni_indexer_dimension(const struct KjarniIndexer *indexer);
 uintptr_t kjarni_indexer_chunk_size(const struct KjarniIndexer *indexer);
 
 /**
+ * Also translate the session's captions from `from` into `to` with
+ * `translator`, each once its words are final: a sentence, or a speaker's
+ * words up to a new speaker, or 60 words. Collect them with
+ * `kjarni_live_captions` after a push or finish. Words not final are not
+ * translated, so a translation never changes. The session shares the
+ * translator's model, so the translator may be freed first.
+ *
+ * # Safety
+ *
+ * - `live` and `translator` must be live handles.
+ * - `from` and `to` must be valid NUL-terminated UTF-8 strings.
+ */
+enum KjarniErrorCode kjarni_live_translate(struct KjarniLiveTranscription *live,
+                                           const struct KjarniTranslator *translator,
+                                           const char *from,
+                                           const char *to);
+
+/**
+ * The captions translated since the last call, in order. A translation that
+ * failed is the error here, once; the captions after it are not translated.
+ *
+ * # Safety
+ *
+ * - `live` must be a live handle.
+ * - `out` must be a valid, writable pointer. It is written on success and on
+ *   failure; free it with `kjarni_translated_captions_free` either way.
+ */
+enum KjarniErrorCode kjarni_live_captions(struct KjarniLiveTranscription *live,
+                                          struct KjarniTranslatedCaptions *out);
+
+/**
+ * Free captions from `kjarni_live_captions`, and every string in them.
+ *
+ * # Safety
+ *
+ * - `captions` must be a value written by `kjarni_live_captions`, passed here
+ *   exactly once.
+ */
+void kjarni_translated_captions_free(struct KjarniTranslatedCaptions captions);
+
+/**
  * Free the words from a push or finish, and every string in them.
  *
  * # Safety
@@ -3433,7 +3509,8 @@ void kjarni_transcription_free(struct KjarniTranscription transcription);
 /**
  * Format a whole transcription as SubRip (`.srt`) subtitle text.
  *
- * Uses its segments, as `kjarni_transcription_to_srt` does. A transcription
+ * Uses its segments, as `kjarni_transcription_to_srt` does, and labels a
+ * speaker whose entry in `voices` has a `name` with it, `Host: `. A transcription
  * with no segments but some text becomes one cue from 0 to `duration_secs`
  * (0 when the duration is negative or not finite); one with no text gives an
  * empty string.
@@ -3453,7 +3530,8 @@ enum KjarniErrorCode kjarni_transcription_srt(const struct KjarniTranscription *
 /**
  * Format a whole transcription as WebVTT (`.vtt`) subtitle text.
  *
- * Uses its segments, as `kjarni_transcription_to_vtt` does. A transcription
+ * Uses its segments, as `kjarni_transcription_to_vtt` does, and puts the
+ * `name` of a speaker's entry in `voices` in its voice span, `<v Host>`. A transcription
  * with no segments but some text becomes one cue from 0 to `duration_secs`
  * (0 when the duration is negative or not finite); one with no text gives
  * just the `WEBVTT` header.

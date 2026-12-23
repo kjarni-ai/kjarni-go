@@ -91,13 +91,17 @@ func VoiceSimilarity(a, b []float32) float32 {
 }
 
 // ToSRT formats the transcript as SubRip (.srt) subtitle text. A transcript
-// with text but no segments becomes one cue from 0 to its duration.
+// with text but no segments becomes one cue from 0 to its duration. A speaker
+// whose voice in Voices has a Name is labelled with it ("Host: "); the others
+// "Speaker 1: ".
 func (t *Transcript) ToSRT() (string, error) {
 	return t.subtitles(_transcriptionSRTSym)
 }
 
 // ToVTT formats the transcript as WebVTT (.vtt) subtitle text. A transcript
-// with text but no segments becomes one cue from 0 to its duration.
+// with text but no segments becomes one cue from 0 to its duration. A speaker
+// whose voice in Voices has a Name has it in the voice span ("<v Host>"); the
+// others "<v Speaker 1>".
 func (t *Transcript) ToVTT() (string, error) {
 	return t.subtitles(_transcriptionVTTSym)
 }
@@ -134,19 +138,35 @@ func (t *Transcript) subtitles(sym uintptr) (string, error) {
 		}
 	}()
 
+	// Speakers' names, for the labels; the embeddings are not needed.
+	var voices []ffiSpeakerVoice
+	for _, v := range t.Voices {
+		if v.Name == nil || *v.Name == "" {
+			continue
+		}
+		p, keep := cString(*v.Name)
+		defer keep()
+		voices = append(voices, ffiSpeakerVoice{Speaker: int32(v.Speaker), SpeechSecs: v.SpeechSecs, Name: p})
+	}
+
 	c := ffiTranscription{
 		Text:         textPtr,
 		Language:     languagePtr,
 		DurationSecs: t.DurationSecs,
 		Len:          uintptr(len(raw)),
+		VoicesLen:    uintptr(len(voices)),
 	}
 	if len(raw) > 0 {
 		c.Segments = uintptr(unsafe.Pointer(&raw[0]))
+	}
+	if len(voices) > 0 {
+		c.Voices = uintptr(unsafe.Pointer(&voices[0]))
 	}
 
 	var out uintptr
 	r1, ffiErr := ffiCall(sym, uintptr(unsafe.Pointer(&c)), uintptr(unsafe.Pointer(&out)))
 	runtime.KeepAlive(raw)
+	runtime.KeepAlive(voices)
 	runtime.KeepAlive(&c)
 	if code := int32(r1); code != 0 {
 		return "", ffiErr

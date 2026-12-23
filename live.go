@@ -147,3 +147,103 @@ func takeLiveWords(raw ffiLiveWords) []LiveWord {
 	}
 	return out
 }
+
+// TranslatedCaption is a caption of a live transcription and its translation,
+// from LiveTranscription.Captions.
+type TranslatedCaption struct {
+	// Text is what was said, its final words joined by spaces.
+	Text string
+	// Translation is Text in the target language.
+	Translation string
+	// Start and End are when its first and last words were spoken, in
+	// seconds from the start of the session.
+	Start, End float32
+	// Speaker says who said it, as LiveWord.Speaker.
+	Speaker *int
+}
+
+type ffiTranslatedCaption struct {
+	Start       float32
+	End         float32
+	Speaker     int32
+	_           [4]byte // padding
+	Text        uintptr
+	Translation uintptr
+}
+
+type ffiTranslatedCaptions struct {
+	Captions uintptr
+	Len      uintptr
+}
+
+// Translate also translates the session's captions from `from` into `to`, each
+// once its words are final: a sentence, a speaker's words up to a new speaker,
+// or 60 words. Collect them with Captions after a push or finish. The session
+// shares the translator's model, so the translator may be closed first.
+func (l *LiveTranscription) Translate(translator *Translator, from, to string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return errors.New("live transcription is closed")
+	}
+	if _liveTranslateSym == 0 {
+		return errors.New("this build of the kjarni library has no live translation; update it")
+	}
+	translator.mu.Lock()
+	defer translator.mu.Unlock()
+	if translator.closed {
+		return errors.New("translator is closed")
+	}
+	cFrom, keepFrom := cString(from)
+	defer keepFrom()
+	cTo, keepTo := cString(to)
+	defer keepTo()
+	r1, ffiErr := ffiCall(_liveTranslateSym, l.handle, translator.handle, cFrom, cTo)
+	if code := int32(r1); code != 0 {
+		return ffiErr
+	}
+	return nil
+}
+
+// Captions returns the captions translated since the last call, in order. A
+// translation that failed is the error here, once; the captions after it are
+// not translated.
+func (l *LiveTranscription) Captions() ([]TranslatedCaption, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return nil, errors.New("live transcription is closed")
+	}
+	if _liveCaptionsSym == 0 {
+		return nil, nil
+	}
+	var raw ffiTranslatedCaptions
+	r1, ffiErr := ffiCall(_liveCaptionsSym, l.handle, uintptr(unsafe.Pointer(&raw)))
+	captions := takeCaptions(raw)
+	if code := int32(r1); code != 0 {
+		return captions, ffiErr
+	}
+	return captions, nil
+}
+
+// takeCaptions copies the captions out and frees them.
+func takeCaptions(raw ffiTranslatedCaptions) []TranslatedCaption {
+	defer callWithStruct(_captionsFreeSym, unsafe.Pointer(&raw), unsafe.Sizeof(raw))
+	out := make([]TranslatedCaption, raw.Len)
+	if raw.Len > 0 {
+		captions := unsafe.Slice((*ffiTranslatedCaption)(unsafe.Pointer(raw.Captions)), raw.Len)
+		for i, c := range captions {
+			out[i] = TranslatedCaption{
+				Text:        goString(c.Text),
+				Translation: goString(c.Translation),
+				Start:       c.Start,
+				End:         c.End,
+			}
+			if c.Speaker >= 0 {
+				speaker := int(c.Speaker)
+				out[i].Speaker = &speaker
+			}
+		}
+	}
+	return out
+}
